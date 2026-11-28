@@ -47,6 +47,11 @@ Bahasa kerja: **Bahasa Indonesia**. Gunakan format Rupiah `Rp 1.250.000` dan tan
 **Stok saat ini** = jumlah `masuk` − jumlah `keluar` di `data/stok.csv` untuk kode barang tersebut.
 Alat (kategori `alat`) juga dicatat siapa yang memegang / di proyek mana.
 
+**Nama supplier baku.** Satu supplier sering ditulis dengan ejaan berbeda di file PO. Sebelum mencatat, membandingkan,
+atau membuat laporan, cocokkan nama ke kolom `Nama Supplier` di tab Supplier memakai kolom `Nama lain di file PO`
+dan aturan di tab `Catatan` (bagian "Aturan nama supplier"). Selalu tulis nama baku. Kalau ada nama baru yang mirip
+supplier yang sudah ada, tanya Arif dulu, lalu tambahkan ejaan itu ke kolom `Nama lain di file PO`.
+
 ## 4. Alur kerja
 
 Detail langkah ada di `docs/alur-kerja.md`. Ringkasnya:
