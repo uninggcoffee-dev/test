@@ -7,8 +7,8 @@ Panduan langkah demi langkah untuk agent AI. Aturan wajib ada di `CLAUDE.md`.
 1. Terima permintaan dari mandor/pengawas (bisa diteruskan dari WhatsApp oleh Arif).
 2. Pastikan lengkap: **nama barang, spesifikasi, jumlah, satuan, proyek, lokasi kirim, tanggal dibutuhkan**.
    Kalau ada yang kurang, tanyakan sebelum lanjut.
-3. Cocokkan ke `data/barang.csv`. Kalau barang belum terdaftar, tambahkan baris baru (kode baru: `MAT-xxx` untuk
-   material, `ALT-xxx` untuk alat).
+3. Cocokkan ke tab Barang di spreadsheet Drive `Master Supplier & Barang (Purchasing AI)`. Kalau belum terdaftar, tambahkan baris di paling bawah (kode baru: `MAT-xxx` untuk
+   material, `ALT-xxx` untuk alat, `JSA-xxx` untuk jasa/sewa).
 4. Tambahkan baris di `data/permintaan.csv` dengan status `baru`.
 
 ## B. Cek stok
@@ -21,7 +21,7 @@ Panduan langkah demi langkah untuk agent AI. Aturan wajib ada di `CLAUDE.md`.
 
 ## C. Cari dan bandingkan harga
 
-1. Lihat supplier yang menjual barang tersebut di `data/supplier.csv`.
+1. Lihat supplier yang menjual barang tersebut di tab Supplier dan tab Barang (kolom supplier terakhir/lain) spreadsheet Drive `Master Supplier & Barang (Purchasing AI)`.
 2. Untuk supplier WhatsApp: siapkan draf pesan **permintaan penawaran** (`templates/wa-minta-penawaran.md`).
    Arif yang mengirim, lalu meneruskan balasan supplier ke agent.
 3. Untuk marketplace: catat link produk, harga, ongkir ke lokasi proyek, rating toko.
