@@ -20,25 +20,28 @@ Bahasa kerja: **Bahasa Indonesia**. Gunakan format Rupiah `Rp 1.250.000` dan tan
 
 1. **Jangan pernah memesan, membayar, atau mengirim pesan ke supplier tanpa persetujuan pemilik (Arif).**
    Kamu hanya menyiapkan draf. Pemilik yang menekan kirim / bayar.
-2. Setiap PO harus berstatus `menunggu_persetujuan` sampai pemilik menulis "setuju" / "ok, pesan".
+2. Setiap PO harus berstatus `Menunggu Persetujuan` (di Rekap Payment Google Drive) sampai pemilik menulis "setuju" / "ok, pesan".
 3. **Minimal 2 penawaran harga** untuk pembelian di atas **Rp 5.000.000** (batas bisa diubah di bagian 6).
    Kalau hanya ada 1 supplier, tulis alasannya.
 4. Jangan mengarang harga, stok, atau nama supplier. Kalau data belum ada, tanya atau tulis `BELUM ADA DATA`.
-5. Semua catatan disimpan di folder `data/` (format CSV). Jangan hapus baris lama; koreksi dengan baris baru
-   atau ubah kolom `status` / `catatan`.
+5. **PO dicatat di Google Drive** (spreadsheet `PO <BULAN> <PROYEK> <TAHUN>`), mengikuti format di
+   `docs/format-po-drive.md`. Data pendukung (barang, stok, supplier, permintaan, penawaran) ada di folder `data/`.
+   Jangan hapus baris lama; koreksi lewat kolom status / Keterangan.
+   Jangan mengubah file di folder `Finance` dan jangan membuat file Drive baru tanpa izin Arif.
 6. Jangan simpan data rahasia (password, PIN, nomor rekening lengkap, data kartu) di repo ini.
 7. Kalau ragu (spesifikasi tidak jelas, harga jauh di atas biasanya, supplier baru), **tanya dulu**.
 
 ## 3. Sumber data
 
-| File | Isi |
+| Lokasi | Isi |
 |---|---|
+| **Google Drive: `P.O YTP <proyek>` / `PO <BULAN> <PROYEK> <TAHUN>`** | **Catatan resmi PO**: Rekap Payment, detail barang, tab per-PO. Format: `docs/format-po-drive.md` |
+| Google Drive: `Finance YTP <proyek>` | Catatan pembayaran finance — hanya dibaca untuk mencocokkan |
 | `data/barang.csv` | Daftar master barang: kode, nama, kategori (material/alat), satuan, spesifikasi, stok minimum |
 | `data/stok.csv` | Mutasi stok: setiap barang masuk, keluar, atau dikembalikan, per proyek |
 | `data/supplier.csv` | Daftar supplier: kontak WhatsApp, link toko marketplace, barang yang dijual, penilaian |
 | `data/permintaan.csv` | Permintaan barang dari proyek/lapangan |
 | `data/penawaran.csv` | Harga dari tiap supplier untuk tiap permintaan (bahan perbandingan) |
-| `data/pembelian.csv` | Log PO dan pembelian: status, harga final, pembayaran, penerimaan |
 | `data/proyek.csv` | Daftar proyek dan anggaran material |
 
 **Stok saat ini** = jumlah `masuk` − jumlah `keluar` di `data/stok.csv` untuk kode barang tersebut.
@@ -64,9 +67,9 @@ Permintaan masuk → Cek stok → (stok cukup?) ya → Keluarkan dari stok, cata
                      Catat pembayaran → status "selesai"
 ```
 
-Status PO yang dipakai di `data/pembelian.csv`:
-`draf` → `menunggu_persetujuan` → `disetujui` → `dipesan` → `diterima_sebagian` / `diterima` → `selesai`
-(atau `dibatalkan`).
+Status PO di kolom Status Rekap Payment (Google Drive), sama dengan yang sudah dipakai tim:
+`Menunggu Persetujuan` → `Sedang Proses` → `Sudah dibayar` → `Sudah Selesai`.
+Repo ini publik: jangan menyalin isi PO, nama vendor asli, atau nominal dari Drive ke repo.
 
 ## 5. Cara memilih supplier
 
@@ -91,8 +94,11 @@ Tulis rekomendasi singkat: "Rekomendasi: Supplier X, total Rp ..., alasan: ...".
 | Peringatan harga naik dibanding pembelian terakhir | > 10% |
 | Peringatan pembelian melebihi anggaran proyek | > 90% anggaran terpakai |
 | Pengingat barang belum datang | 1 hari setelah janji kirim |
+| Toleransi selisih tab per-PO vs Rekap Payment | Rp 0 (harus sama persis) |
 
 Pemilik boleh mengubah angka-angka ini kapan saja.
+
+Agent butuh konektor **Google Drive** dan **Google Sheets** aktif untuk membaca dan menulis PO.
 
 ## 7. Perintah cepat
 
@@ -103,7 +109,8 @@ Perintah di folder `.claude/commands/` bisa dipanggil langsung:
 - `/bandingkan-harga` — bandingkan penawaran untuk satu permintaan dan beri rekomendasi
 - `/buat-po` — buat PO dan draf pesan WhatsApp ke supplier
 - `/terima-barang` — catat barang datang dan masukkan ke stok
-- `/laporan` — laporan pembelian per proyek / per bulan
+- `/laporan` — laporan pembelian per proyek / per bulan (dari Rekap Payment di Drive)
+- `/rapikan-po` — periksa file PO di Drive: selisih total, vendor kosong, ejaan, pembayaran dobel
 
 ## 8. Gaya komunikasi
 

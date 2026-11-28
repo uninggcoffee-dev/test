@@ -12,9 +12,10 @@ Agent **tidak pernah memesan atau mengirim pesan sendiri**. Semua pesanan harus 
 |---|---|
 | `CLAUDE.md` | Instruksi utama agent: peran, aturan wajib, cara memilih supplier, batas-batas |
 | `docs/alur-kerja.md` | SOP langkah demi langkah dari permintaan sampai pembayaran |
-| `data/*.csv` | Catatan barang, stok, supplier, permintaan, penawaran, pembelian, proyek |
+| `docs/format-po-drive.md` | Format file PO di Google Drive (catatan resmi PO) yang diikuti agent |
+| `data/*.csv` | Data pendukung: barang, stok, supplier, permintaan, penawaran, proyek |
 | `templates/` | Template PO dan draf pesan WhatsApp ke supplier |
-| `.claude/commands/` | Perintah cepat: `/permintaan`, `/cek-stok`, `/bandingkan-harga`, `/buat-po`, `/terima-barang`, `/laporan` |
+| `.claude/commands/` | Perintah cepat: `/permintaan`, `/cek-stok`, `/bandingkan-harga`, `/buat-po`, `/terima-barang`, `/laporan`, `/rapikan-po` |
 
 ## Cara mulai
 
@@ -23,4 +24,5 @@ Agent **tidak pernah memesan atau mengirim pesan sendiri**. Semua pesanan harus 
 3. Buka repo ini dengan Claude Code, lalu coba: `/permintaan semen 50 sak untuk proyek PRY-001, butuh Senin`.
 4. Teruskan permintaan dari mandor dan balasan supplier (salin dari WhatsApp) ke agent.
 
+PO tetap dicatat di Google Drive seperti biasa (folder `P.O YTP <proyek>`); agent butuh konektor Google Drive dan Google Sheets.
 Data CSV bisa dibuka di Excel / Google Sheets.

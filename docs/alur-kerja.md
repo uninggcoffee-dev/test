@@ -27,18 +27,22 @@ Panduan langkah demi langkah untuk agent AI. Aturan wajib ada di `CLAUDE.md`.
 3. Untuk marketplace: catat link produk, harga, ongkir ke lokasi proyek, rating toko.
 4. Masukkan semua harga ke `data/penawaran.csv`.
 5. Bandingkan (lihat `CLAUDE.md` bagian 5) dan tulis rekomendasi.
-6. Periksa harga terakhir di `data/pembelian.csv`. Kalau naik > 10%, beri peringatan.
+6. Periksa harga terakhir barang yang sama di file PO bulan-bulan sebelumnya (Google Drive). Kalau naik > 10%, beri peringatan.
 7. Periksa anggaran proyek di `data/proyek.csv`. Kalau sudah > 90% terpakai, beri peringatan.
 
 ## D. Buat PO dan minta persetujuan
 
-1. Buat PO dari `templates/po.md` dengan nomor `PO-YYYYMM-NNN` (urut per bulan).
-2. Siapkan draf pesan pesanan (`templates/wa-pesanan.md`) atau ringkasan checkout marketplace.
-3. Tambahkan baris di `data/pembelian.csv` dengan status `menunggu_persetujuan`.
+1. Buka spreadsheet PO bulan berjalan untuk proyek tersebut di Google Drive (`docs/format-po-drive.md`).
+   Nomor PO = nomor urut berikutnya di tab Rekap Payment.
+2. Tambahkan baris di Rekap Payment (Tanggal, Nama Vendor, Total P.O) dengan status `Menunggu Persetujuan`,
+   dan baris barang di tab detail bulanan. Kalau barangnya banyak, buat juga tab per-PO dengan nama = nomor PO
+   (minta izin dulu sebelum menambah tab).
+3. Siapkan draf pesan pesanan (`templates/wa-pesanan.md`) atau ringkasan checkout marketplace.
+   `templates/po.md` dipakai bila supplier minta dokumen PO.
 4. Kirim ringkasan ke Arif dalam format:
 
    ```
-   PERSETUJUAN PO-202612-001
+   PERSETUJUAN PO No. 17 — PO NOVEMBER POLMAN 2026
    Proyek   : Rumah Bpk. Budi
    Barang   : Semen Tiga Roda 50 kg × 100 sak
    Supplier : TB Sumber Jaya (WA)
@@ -52,22 +56,25 @@ Panduan langkah demi langkah untuk agent AI. Aturan wajib ada di `CLAUDE.md`.
 
 ## E. Pemesanan
 
-1. Setelah disetujui, ubah status menjadi `disetujui`, berikan draf pesan final ke Arif.
-2. Setelah Arif mengonfirmasi sudah mengirim / checkout, ubah status menjadi `dipesan` dan isi `tanggal_janji_kirim`.
+1. Setelah disetujui, berikan draf pesan final ke Arif.
+2. Setelah Arif mengonfirmasi sudah mengirim / checkout, ubah status menjadi `Sedang Proses` dan catat janji kirim
+   di Keterangan.
 3. Kalau lewat tanggal janji kirim, siapkan draf pesan follow-up (`templates/wa-follow-up.md`).
 
 ## F. Penerimaan barang
 
 1. Saat barang datang, minta data: jumlah diterima, kondisi, foto surat jalan/nota (disimpan di luar repo).
-2. Bandingkan dengan PO. Kalau kurang/rusak: status `diterima_sebagian`, catat di kolom `catatan`, siapkan draf komplain.
-3. Tambahkan baris `masuk` di `data/stok.csv`, lalu `keluar` ke proyek jika langsung dipakai di sana.
-4. Status `diterima` jika lengkap.
+2. Bandingkan dengan PO di Drive. Kalau kurang/rusak/retur: tulis di kolom catatan baris barang (mis. `Retur`)
+   dan di Keterangan Rekap Payment, siapkan draf komplain.
+3. Kalau nota berbeda dari PO, sesuaikan tab per-PO dan pastikan totalnya sama dengan Rekap Payment.
+4. Tambahkan baris `masuk` di `data/stok.csv`, lalu `keluar` ke proyek jika langsung dipakai di sana.
 
 ## G. Pembayaran
 
-1. Catat metode, tanggal, dan jumlah bayar di `data/pembelian.csv`.
-2. Kalau tempo, catat `jatuh_tempo` dan ingatkan Arif 3 hari sebelumnya.
-3. Status `selesai` setelah lunas dan barang diterima.
+1. Ubah status di Rekap Payment: `Sedang Proses (DP x dari y)` → `Sudah dibayar` → `Sudah Selesai`
+   (setelah lunas **dan** barang diterima).
+2. Kalau tempo / DP, tulis sisa dan jatuh temponya di Keterangan dan ingatkan Arif 3 hari sebelumnya.
+3. Cocokkan dengan catatan di folder Finance. Kalau nama penerima berbeda atau tercatat dua kali, tulis di Keterangan.
 
 ## H. Laporan
 

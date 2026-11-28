@@ -3,7 +3,7 @@
 Selamat [pagi/siang], Pak/Bu [nama supplier].
 Kami konfirmasi pesanan sesuai penawaran tanggal [tanggal]:
 
-No. PO: [PO-YYYYMM-NNN]
+No. PO: [No. [nomor urut] — [nama file PO bulan ini]]
 1. [nama barang] — [spesifikasi] — [jumlah] [satuan] × Rp [harga] = Rp [subtotal]
 Ongkir: Rp [ongkir]
 Total: Rp [total]

@@ -1,6 +1,6 @@
 # PURCHASE ORDER
 
-**No. PO:** PO-YYYYMM-NNN
+**No. PO:** No. [nomor urut] — [nama file PO bulan ini]
 **Tanggal:** YYYY-MM-DD
 **Proyek:** [nama proyek]
 **Supplier:** [nama supplier] — [kontak]
