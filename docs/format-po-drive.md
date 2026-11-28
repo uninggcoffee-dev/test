@@ -6,9 +6,9 @@ mengikuti format yang sudah dipakai tim. Agent membaca dan menulis ke sana lewat
 ## Struktur folder
 
 ```
-<Nama Proyek>                      ← folder proyek, mis. "YTP 917 / Polewali Mandar"
+<Nama Proyek>                      ← folder proyek, mis. "<kode> / <lokasi>"
 ├── P.O YTP <proyek>               ← semua file PO proyek ini
-│   ├── PO <BULAN> <PROYEK> <TAHUN>   ← satu spreadsheet per bulan, mis. "PO NOVEMBER PURBALINGGA 2026"
+│   ├── PO <BULAN> <PROYEK> <TAHUN>   ← satu spreadsheet per bulan, mis. "PO NOVEMBER <LOKASI> 2026"
 │   └── ...
 └── Finance YTP <proyek>           ← catatan finance (dipakai untuk mencocokkan pembayaran, jangan diubah)
 ```
@@ -27,7 +27,7 @@ Satu baris per PO.
 |---|---|
 | No | Nomor urut PO dalam bulan itu (1, 2, 3, …). Ini juga **nomor PO** |
 | Tanggal | `DD-MM-YY` atau `DD/MM/YY` (ikuti yang sudah dipakai di file) |
-| Nama Vendor | Nama toko / orang, tambahkan kontak dalam kurung bila ada, mis. `TB Fajar (Iqbal)` |
+| Nama Vendor | Nama toko / orang, tambahkan kontak dalam kurung bila ada, mis. `TB Contoh (Budi)` |
 | Total P.O | Rupiah, format ` Rp 2.000.000 ` |
 | Status / Sudah Selesai | Lihat daftar status di bawah |
 | Keterangan | Catatan: selisih nota, nama di Finance berbeda, DP, retur, dll. |
@@ -36,12 +36,12 @@ Satu baris per PO.
 
 Satu baris per barang. Baris lanjutan untuk PO yang sama dibiarkan kosong di kolom NO.
 
-Format standar (yang dipakai file Purbalingga, **dipakai untuk file baru**):
+Format standar (**dipakai untuk file baru**):
 
 | NO. | URAIAN | SATUAN | VOLUME | NAMA VENDOR | KETERANGAN | HARGA | TOTAL | Tanggal |
 |---|---|---|---|---|---|---|---|---|
 
-Format lama (file Polman): sama tapi **tanpa** kolom `NAMA VENDOR`; nama vendor ditulis di kolom `KETERANGAN`.
+Format lama: sama tapi **tanpa** kolom `NAMA VENDOR`; nama vendor ditulis di kolom `KETERANGAN`.
 Saat menambah baris ke file yang sudah ada, **ikuti kolom file itu**, jangan menambah kolom baru tanpa izin.
 
 - `HARGA` = harga satuan, `TOTAL` = HARGA × VOLUME (untuk jasa/sewa borongan boleh HARGA = TOTAL).
@@ -54,7 +54,7 @@ ditambah kolom catatan (mis. `Retur`), dan baris terakhir `TOTAL`. Di tab detail
 satu baris `Material` dengan total PO tersebut.
 
 **Cek wajib:** jumlah TOTAL di tab per-PO harus sama dengan `Total P.O` di Rekap Payment.
-Kalau beda, tulis di Keterangan (contoh yang sudah terjadi: "Rincian di tab 11 berjumlah Rp6.835.000, selisih Rp1.180.000. Cek nota").
+Kalau beda, tulis di Keterangan (contoh: "Rincian di tab 11 berjumlah RpX, selisih RpY. Cek nota").
 
 ## Status yang dipakai
 
@@ -67,7 +67,7 @@ Kalau beda, tulis di Keterangan (contoh yang sudah terjadi: "Rincian di tab 11 b
 
 ## Hal yang sering perlu dirapikan (agent harus mengecek)
 
-- Ejaan vendor diseragamkan (mis. `Shoppe` → `Shopee`, `TRIPION` → `Tripio Computer Purwokerto`).
+- Ejaan vendor diseragamkan (mis. `Shoppe` → `Shopee`).
 - Nama vendor kosong → tandai `PERLU DILENGKAPI` di Keterangan.
 - Nama penerima di Finance berbeda dari vendor (mis. ekspedisi, rekening pribadi) → tulis `Di Finance tercatat: …`.
 - Pembayaran tercatat dua kali di Finance → tulis `Cek dobel`.

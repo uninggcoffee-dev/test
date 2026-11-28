@@ -42,7 +42,7 @@ Panduan langkah demi langkah untuk agent AI. Aturan wajib ada di `CLAUDE.md`.
 4. Kirim ringkasan ke Arif dalam format:
 
    ```
-   PERSETUJUAN PO No. 17 — PO NOVEMBER POLMAN 2026
+   PERSETUJUAN PO No. 17 — PO NOVEMBER <PROYEK> 2026
    Proyek   : Rumah Bpk. Budi
    Barang   : Semen Tiga Roda 50 kg × 100 sak
    Supplier : TB Sumber Jaya (WA)
