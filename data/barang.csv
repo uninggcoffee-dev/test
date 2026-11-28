@@ -1,0 +1,5 @@
+kode,nama,kategori,satuan,spesifikasi,stok_minimum,catatan
+MAT-001,Semen,material,sak,50 kg (contoh: Tiga Roda / Gresik),20,contoh - ganti dengan data asli
+MAT-002,Besi beton ulir,material,batang,D10 panjang 12 m SNI,50,contoh
+MAT-003,Pasir beton,material,m3,pasir cor bersih,0,dipesan per kebutuhan
+ALT-001,Mesin molen,alat,unit,kapasitas 350 L,0,contoh alat
