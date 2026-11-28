@@ -1,0 +1,143 @@
+# Setup Agent Purchasing di WhatsApp
+
+Panduan ini untuk menghubungkan agent purchasing ke WhatsApp memakai **WhatsApp Cloud API resmi dari Meta**.
+Setelah jalan, tim lapangan cukup chat ke satu nomor WhatsApp, dan agent yang membalas.
+
+## Cara kerja
+
+```
+Tim lapangan (WA) ──► Nomor WA agent ──► Server agent (webhook) ──► Claude (AI)
+                                              │                        │
+                                              │                ┌───────┴────────┐
+                                              │                │ Google Sheets   │
+                                              │                │ - Master supplier & barang
+                                              │                │ - File PO bulanan proyek
+                                              │                └────────────────┘
+                                              ▼
+                              Arif menerima tombol [Setuju] [Tolak]
+                                              ▼
+                    Disetujui → status PO "Sedang Proses" + draf pesan untuk supplier
+                                (Arif yang mengirim ke supplier, lewat link wa.me)
+```
+
+1. Mandor kirim permintaan, misalnya: *"Butuh semen 100 sak sama besi D10 50 batang buat Rumdis, kirim Senin."*
+2. Agent menanyakan data yang kurang, mencatat permintaan, lalu mencari harga dan supplier dari riwayat pembelian.
+3. Agent menulis PO ke file PO bulanan proyek di Drive dengan status **Menunggu Persetujuan**.
+4. Arif menerima pesan berisi ringkasan PO dengan tombol **Setuju** dan **Tolak**.
+5. Kalau disetujui, status PO di Drive berubah menjadi **Sedang Proses**. Arif menerima draf pesan untuk supplier
+   beserta link `wa.me` yang langsung membuka chat supplier dengan pesan siap kirim. Mandor juga diberi kabar.
+
+### Pengaman
+
+- **Agent tidak pernah mengirim pesan ke supplier.** Server menolak mengirim ke nomor di luar daftar tim dan Arif.
+- **Hanya nomor Arif yang bisa menyetujui PO**, dan hanya lewat tombol atau teks `setuju <ID>` / `tolak <ID>`.
+  Bagian ini tidak melewati AI, jadi pesan yang mencoba menipu agent tidak bisa menyetujui PO.
+- Nomor yang tidak terdaftar diabaikan (tidak dibalas, tidak memakai biaya).
+- Agent tidak menghapus baris lama, tidak membuat file Drive baru, dan tidak menyentuh folder Finance.
+
+## Yang perlu disiapkan Arif
+
+| Langkah | Siapa | Hasil |
+|---|---|---|
+| 1. Nomor HP baru khusus agent | Arif | Nomor yang **belum** dipakai di aplikasi WhatsApp/WA Business |
+| 2. Akun Meta Business + aplikasi WhatsApp | Arif | Phone Number ID, token, app secret |
+| 3. Service account Google | Arif (bisa dipandu) | File JSON kunci + email service account |
+| 4. Kunci API Claude | Arif | `ANTHROPIC_API_KEY` |
+| 5. Hosting server | Arif / developer | Alamat `https://.../webhook` |
+| 6. Hubungkan webhook di Meta | Arif / developer | Agent mulai membalas |
+
+### 1. Nomor baru
+
+Pakai SIM baru (bisa nomor prabayar biasa). Nomor ini **tidak boleh** sedang dipakai di aplikasi WhatsApp. Kalau
+pernah dipakai, hapus dulu akun WhatsApp-nya di aplikasi (Setelan → Akun → Hapus akun). Nomor hanya perlu bisa
+menerima SMS atau telepon untuk kode verifikasi.
+
+### 2. Meta Business dan WhatsApp Cloud API
+
+1. Buat atau buka akun bisnis di https://business.facebook.com.
+2. Buka https://developers.facebook.com → **My Apps** → **Create App** → pilih tipe **Business** → hubungkan ke akun bisnis tadi.
+3. Di aplikasi, tambahkan produk **WhatsApp**. Di menu **WhatsApp → API Setup**, tambahkan nomor baru, isi nama tampilan
+   (mis. "Purchasing <nama perusahaan>"), dan verifikasi dengan kode SMS.
+4. Catat **Phone number ID** (bukan nomor HP-nya) → isi ke `WA_PHONE_NUMBER_ID`.
+5. Token permanen: **Business Settings → Users → System users** → tambah system user (Admin) → **Assign assets**:
+   aplikasi tadi dan akun WhatsApp → **Generate token** dengan izin `whatsapp_business_messaging` dan
+   `whatsapp_business_management` → isi ke `WA_TOKEN`. (Token sementara dari halaman API Setup hanya berlaku 24 jam.)
+6. **App settings → Basic → App secret** → isi ke `WA_APP_SECRET`.
+7. Buat kata rahasia sendiri untuk `WA_VERIFY_TOKEN` (bebas, mis. 20 huruf acak).
+8. Tambahkan metode pembayaran di WhatsApp Manager. Membalas pesan yang dikirim tim dalam 24 jam gratis; yang berbayar
+   adalah pesan template (dipakai hanya bila Arif tidak chat ke nomor agent dalam 24 jam terakhir).
+
+**Template persetujuan (disarankan).** Di **WhatsApp Manager → Message templates**, buat template:
+- Nama: `persetujuan_po`, kategori **Utility**, bahasa **Indonesian**
+- Isi: `Ada PO baru menunggu persetujuan: {{1}} untuk {{2}}, total {{3}}. Balas pesan ini untuk melihat rincian dan tombol persetujuan.`
+
+Begitu Arif membalas, agent otomatis mengirim rincian lengkap dengan tombol Setuju/Tolak.
+Tanpa template, permintaan persetujuan tertunda sampai Arif mengirim pesan apa saja ke nomor agent.
+
+### 3. Service account Google (akses ke spreadsheet)
+
+1. Buka https://console.cloud.google.com → buat project (mis. `purchasing-agent`).
+2. **APIs & Services → Enable APIs**: aktifkan **Google Sheets API** dan **Google Drive API**.
+3. **IAM & Admin → Service accounts → Create** → setelah jadi, buka tab **Keys → Add key → JSON**. File JSON ini
+   rahasia: jangan dikirim di chat dan jangan masuk repo. Isi ke `GOOGLE_SERVICE_ACCOUNT_JSON` di hosting.
+4. Salin email service account (`...@...iam.gserviceaccount.com`), lalu di Google Drive **bagikan sebagai Editor**:
+   - spreadsheet **Master Supplier & Barang (Purchasing AI)**
+   - folder **P.O YTP 917 POLMAN**, **P.O YTP 917/Polman (Paket 3)**, dan **P.O YTP Purbalingga**
+   - **Jangan** bagikan folder Finance.
+5. ID spreadsheet master dan ID folder diambil dari URL-nya (bagian setelah `/d/` atau `/folders/`), lalu diisi ke
+   `MASTER_SHEET_ID` dan `PROJECTS_JSON` (lihat `.env.example`).
+
+### 4. Kunci API Claude
+
+Buat di https://platform.claude.com → **API keys**. Atur batas pengeluaran bulanan di **Billing / Limits** supaya
+biaya terkendali. Isi ke `ANTHROPIC_API_KEY`.
+
+### 5. Hosting
+
+Server ini aplikasi Python kecil (`Dockerfile` sudah ada). Contoh di Google Cloud Run region Jakarta:
+
+```bash
+gcloud run deploy purchasing-agent --source . --region asia-southeast2 \
+  --no-cpu-throttling --min-instances 1 --max-instances 1 \
+  --set-env-vars-file env.yaml
+```
+
+- `--no-cpu-throttling` dan `--min-instances 1` wajib: pesan diproses setelah webhook dijawab, jadi server harus tetap hidup.
+- Simpan rahasia (token WA, kunci API, JSON service account) di **Secret Manager**, bukan di file yang di-commit.
+- Hosting lain (VPS, Railway, Render, Fly.io) juga bisa, asalkan punya alamat HTTPS publik.
+
+### 6. Hubungkan webhook
+
+Di aplikasi Meta → **WhatsApp → Configuration**:
+- **Callback URL**: `https://<alamat-server>/webhook`
+- **Verify token**: isi sama dengan `WA_VERIFY_TOKEN`
+- Klik **Verify and save**, lalu di **Webhook fields** aktifkan **messages**.
+
+Uji dengan mengirim "halo" dari salah satu nomor di `TEAM_NUMBERS`.
+
+## Pengaturan (environment variable)
+
+Lihat `.env.example`. Yang paling sering diubah:
+
+| Variabel | Isi |
+|---|---|
+| `OWNER_NUMBER` | Nomor WA Arif. Satu-satunya yang bisa menyetujui PO |
+| `TEAM_NUMBERS` | Nomor tim lapangan + nama, mis. `62813xxx:Budi (mandor Polman)`. Nomor di luar daftar diabaikan |
+| `PROJECTS_JSON` | Daftar proyek: kode, nama, ID folder P.O, kata proyek di nama file PO |
+| `BATAS_PENAWARAN` | Di atas nilai ini, PO wajib punya pembanding harga (default Rp 5.000.000) |
+
+## Batasan versi pertama
+
+- File PO bulan berjalan harus sudah dibuat tim (agent tidak membuat file baru). Kalau belum ada, agent memberi tahu.
+- Detail barang ditulis ke tab per-PO (nama tab = nomor PO) bila ada; kalau tidak, ke tab detail bulanan
+  (`November 2026` / `Sheet2`); kalau tidak ada keduanya, cukup Rekap Payment.
+- Pesan suara belum didukung; teks dan foto (nota, surat jalan) didukung.
+- Riwayat chat singkat disimpan di server dan boleh hilang saat server di-restart; data penting tetap di Google Sheets
+  (tab **Permintaan** dan **Draf PO** di spreadsheet master dibuat otomatis).
+
+## Menjalankan tes
+
+```bash
+pip install -r requirements.txt pytest
+pytest -q
+```

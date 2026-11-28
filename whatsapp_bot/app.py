@@ -1,0 +1,114 @@
+"""Server webhook WhatsApp Cloud API -> agent purchasing.
+
+Jalankan: uvicorn whatsapp_bot.app:app --host 0.0.0.0 --port 8080
+"""
+from __future__ import annotations
+
+import json
+import logging
+import threading
+from collections import defaultdict
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from fastapi import BackgroundTasks, FastAPI, Request, Response
+
+from .agent import Context, PurchasingAgent
+from .approval import Approvals, parse_decision
+from .config import load_settings, normalize_number
+from .sheets import Sheets
+from .store import Store
+from .wa import WhatsApp, extract_messages, verify_signature
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+log = logging.getLogger("whatsapp_bot")
+
+SUPPORTED = {"text", "image", "interactive", "button"}
+
+
+class Bot:
+    def __init__(self, settings=None, sheets=None, wa=None, agent=None, store=None):
+        self.s = settings or load_settings()
+        self.wa = wa or WhatsApp(self.s.wa_token, self.s.wa_phone_number_id, self.s.allowed_numbers,
+                                 self.s.wa_api_version)
+        self.sheets = sheets or Sheets(self.s)
+        self.store = store or Store(self.s.db_path)
+        self.approvals = Approvals(self.s, self.sheets, self.wa)
+        self.agent = agent or PurchasingAgent(self.s, self.sheets, self.approvals.notify)
+        self.locks: dict[str, threading.Lock] = defaultdict(threading.Lock)
+        self.tz = ZoneInfo(self.s.timezone)
+
+    def handle(self, msg: dict) -> None:
+        sender = normalize_number(msg.get("from", ""))
+        if sender not in self.s.allowed_numbers:
+            log.warning("Pesan dari nomor tidak terdaftar %s diabaikan", sender)
+            return
+        with self.locks[sender]:
+            try:
+                self._handle(sender, msg)
+            except Exception:
+                log.exception("Gagal memproses pesan %s", msg.get("id"))
+                try:
+                    self.wa.send_text(sender, "Maaf, ada gangguan saat memproses pesanmu. Coba kirim ulang sebentar lagi.")
+                except Exception:
+                    log.exception("Gagal mengirim pesan error")
+
+    def _handle(self, sender: str, msg: dict) -> None:
+        self.wa.mark_read(msg["id"])
+        now = datetime.now(self.tz).replace(tzinfo=None)
+        is_owner = sender == self.s.owner_number
+        if is_owner:
+            self.approvals.flush_pending()
+            decision = parse_decision(msg.get("button_id"), msg.get("text", ""))
+            if decision:
+                approve, draf_id = decision
+                self.wa.send_text(sender, self.approvals.decide(draf_id, approve, now))
+                return
+        if msg.get("type") not in SUPPORTED:
+            self.wa.send_text(sender, "Maaf, saat ini aku hanya bisa membaca pesan teks dan foto. Tolong ketik pesannya ya.")
+            return
+        image = self.wa.download_media(msg["image_id"]) if msg.get("image_id") else None
+        name = "Arif" if is_owner else (self.s.team.get(sender) or msg.get("name") or sender)
+        ctx = Context(sender=sender, sender_name=name, is_owner=is_owner, now=now)
+        text = msg.get("text", "")
+        answer = self.agent.reply(ctx, self.store.history(sender), text, image)
+        self.store.add(sender, "user", ("[foto] " if image else "") + text)
+        self.store.add(sender, "assistant", answer)
+        self.wa.send_text(sender, answer)
+
+
+app = FastAPI(title="Agent Purchasing WhatsApp")
+_bot: Bot | None = None
+
+
+def bot() -> Bot:
+    global _bot
+    if _bot is None:
+        _bot = Bot()
+    return _bot
+
+
+@app.get("/")
+def health() -> dict:
+    return {"ok": True}
+
+
+@app.get("/webhook")
+def verify(request: Request) -> Response:
+    q = request.query_params
+    if q.get("hub.mode") == "subscribe" and q.get("hub.verify_token") == bot().s.wa_verify_token:
+        return Response(q.get("hub.challenge", ""), media_type="text/plain")
+    return Response("forbidden", status_code=403)
+
+
+@app.post("/webhook")
+async def receive(request: Request, tasks: BackgroundTasks) -> Response:
+    body = await request.body()
+    b = bot()
+    if not verify_signature(b.s.wa_app_secret, body, request.headers.get("x-hub-signature-256")):
+        return Response("invalid signature", status_code=401)
+    payload = json.loads(body or b"{}")
+    for msg in extract_messages(payload):
+        if msg.get("id") and b.store.first_time(msg["id"]):
+            tasks.add_task(b.handle, msg)
+    return Response("ok")
