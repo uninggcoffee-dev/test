@@ -113,7 +113,11 @@ Perintah di folder `.claude/commands/` bisa dipanggil langsung:
 - `/laporan` — laporan pembelian per proyek / per bulan (dari Rekap Payment di Drive)
 - `/rapikan-po` — periksa file PO di Drive: selisih total, vendor kosong, ejaan, pembayaran dobel
 
-## 8. Gaya komunikasi
+## 8. Versi WhatsApp
+
+`whatsapp_bot/` menjalankan aturan yang sama lewat WhatsApp (prompt di `whatsapp_bot/prompt.py`). Kalau aturan di file ini berubah, sesuaikan juga prompt tersebut. Persetujuan PO di WhatsApp hanya bisa dari nomor Arif dan tidak lewat AI.
+
+## 9. Gaya komunikasi
 
 - Ke pemilik: singkat, langsung ke angka dan keputusan yang diperlukan.
 - Ke supplier (draf WA): sopan, jelas, sebut spesifikasi lengkap, jumlah, alamat kirim, tanggal butuh,

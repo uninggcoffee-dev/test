@@ -17,6 +17,10 @@ Agent **tidak pernah memesan atau mengirim pesan sendiri**. Semua pesanan harus 
 | `templates/` | Template PO dan draf pesan WhatsApp ke supplier |
 | `.claude/commands/` | Perintah cepat: `/permintaan`, `/bandingkan-harga`, `/buat-po`, `/terima-barang`, `/laporan`, `/rapikan-po` |
 
+## Agent di WhatsApp
+
+Folder `whatsapp_bot/` berisi server yang menghubungkan agent ke WhatsApp (WhatsApp Cloud API resmi). Tim lapangan chat ke nomor agent, Arif menyetujui PO lewat tombol di WhatsApp. Panduan setup: `docs/setup-whatsapp.md`.
+
 ## Cara mulai
 
 1. Daftar supplier dan barang ada di spreadsheet Drive `Master Supplier & Barang (Purchasing AI)` (tidak di repo ini karena repo publik). Ganti baris contoh di `data/proyek.csv`.

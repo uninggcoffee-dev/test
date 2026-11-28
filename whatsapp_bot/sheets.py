@@ -1,0 +1,381 @@
+"""Akses Google Sheets: spreadsheet master (supplier, barang, permintaan, draf PO) dan file PO bulanan proyek.
+
+Fungsi `plan_*` murni (tanpa jaringan) supaya mudah dites; kelas `Sheets` menjalankannya ke Google Sheets.
+Agent hanya menambah baris PO baru dan mengubah status; baris lama tidak pernah dihapus, folder Finance tidak disentuh,
+dan file Drive baru tidak dibuat.
+"""
+from __future__ import annotations
+
+import json
+import re
+import time
+from dataclasses import dataclass
+from datetime import date, datetime
+from typing import Any
+
+from .config import Project, Settings
+
+MONTHS: dict[int, list[str]] = {
+    1: ["JANUARI", "JAN", "JANUARY"], 2: ["FEBRUARI", "FEB", "FEBRUARY"], 3: ["MARET", "MAR", "MARCH"],
+    4: ["APRIL", "APR"], 5: ["MEI", "MAY"], 6: ["JUNI", "JUN", "JUNE"], 7: ["JULI", "JUL", "JULY"],
+    8: ["AGUSTUS", "AGU", "AGT", "AUG", "AUGUST"], 9: ["SEPTEMBER", "SEP", "SEPT"],
+    10: ["OKTOBER", "OKT", "OCT", "OCTOBER"], 11: ["NOVEMBER", "NOV"], 12: ["DESEMBER", "DES", "DEC", "DECEMBER"],
+}
+
+PERMINTAAN_HEADER = ["ID", "Tanggal", "Proyek", "Peminta", "Nomor peminta", "Barang", "Tanggal butuh",
+                     "Lokasi kirim", "Status", "Catatan"]
+DRAF_HEADER = ["ID", "Dibuat", "Proyek", "File PO", "File ID", "No PO", "Vendor", "Total", "Rincian",
+               "Pembanding", "Peminta", "Nomor peminta", "Status", "Draf pesan supplier", "Notif terkirim",
+               "Diputuskan"]
+PENDING = "Menunggu Persetujuan"
+
+
+# ---------------------------------------------------------------- helper murni
+
+def words(title: str) -> list[str]:
+    return re.findall(r"[A-Z0-9]+", title.upper())
+
+
+def pick_po_file(files: list[dict], project: Project, when: date) -> dict | None:
+    """Pilih file 'PO <BULAN> <PROYEK> <TAHUN>' untuk bulan itu. Versi '- REVISI' diutamakan."""
+    tokens = set(MONTHS[when.month])
+    name_words = set(words(project.nama_file))
+    cands = []
+    for f in files:
+        w = words(f.get("name", ""))
+        if not w or w[0] not in ("PO", "P"):
+            continue
+        if not tokens & set(w) or str(when.year) not in w:
+            continue
+        if name_words and not name_words <= set(w):
+            continue
+        cands.append(f)
+    if not cands:
+        return None
+    cands.sort(key=lambda f: ("REVISI" in words(f.get("name", "")), f.get("modifiedTime", "")), reverse=True)
+    return cands[0]
+
+
+def _norm_header(h: str) -> str:
+    return re.sub(r"[^a-z ]", "", (h or "").lower()).strip()
+
+
+def header_map(header: list[str]) -> dict[str, int]:
+    """Petakan judul kolom ke indeks. Mendukung variasi judul di file tim."""
+    m: dict[str, int] = {}
+    for i, h in enumerate(header):
+        n = _norm_header(h)
+        if not n:
+            continue
+        if n.startswith("no") and "no" not in m and "nomor" not in n:
+            m["no"] = i
+        elif n.startswith("tanggal") and "tanggal" not in m:
+            m["tanggal"] = i
+        elif "vendor" in n and "vendor" not in m:
+            m["vendor"] = i
+        elif n.startswith("total") and "total" not in m:
+            m["total"] = i
+        elif (n.startswith("status") or "selesai" in n) and "status" not in m:
+            m["status"] = i
+        elif n.startswith("keterangan") and "keterangan" not in m:
+            m["keterangan"] = i
+        elif n.startswith("uraian"):
+            m["uraian"] = i
+        elif n.startswith("satuan"):
+            m["satuan"] = i
+        elif n.startswith("volume"):
+            m["volume"] = i
+        elif n.startswith("harga"):
+            m["harga"] = i
+    return m
+
+
+def col_letter(idx: int) -> str:
+    s, idx = "", idx + 1
+    while idx:
+        idx, r = divmod(idx - 1, 26)
+        s = chr(65 + r) + s
+    return s
+
+
+def _cell(rows: list[list[Any]], r: int, c: int) -> str:
+    try:
+        return str(rows[r][c]).strip()
+    except IndexError:
+        return ""
+
+
+def _is_number(s: str) -> bool:
+    return bool(re.fullmatch(r"\d+(\.0+)?", s.strip()))
+
+
+@dataclass
+class RekapPlan:
+    row: int                    # indeks baris 0-based di sheet
+    no: int                     # nomor PO
+    insert: bool                # perlu sisipkan baris baru dulu
+    updates: list[tuple[int, Any]]  # (kolom, nilai)
+
+
+def plan_rekap_write(values: list[list[str]], formulas: list[list[str]], tanggal: str, vendor: str,
+                     total: float, status: str, keterangan: str) -> RekapPlan:
+    """Cari baris kosong pertama di Rekap Payment (No terisi, Tanggal & Vendor kosong), atau baris baru."""
+    hm = header_map(values[0] if values else [])
+    for key in ("no", "tanggal", "vendor", "total", "status"):
+        if key not in hm:
+            raise ValueError(f"Kolom '{key}' tidak ditemukan di Rekap Payment")
+    c_no, c_tgl, c_ven = hm["no"], hm["tanggal"], hm["vendor"]
+    last_no, target, total_row = 0, None, None
+    for r in range(1, len(values)):
+        no = _cell(values, r, c_no)
+        if no.upper().startswith("TOTAL"):
+            total_row = r
+            break
+        if _is_number(no):
+            if not _cell(values, r, c_tgl) and not _cell(values, r, c_ven):
+                if target is None:
+                    target = (r, int(float(no)))
+            else:
+                last_no = max(last_no, int(float(no)))
+    insert = False
+    if target is None:
+        r = total_row if total_row is not None else len(values)
+        target, insert = (r, last_no + 1), True
+    row, no = target
+    updates: list[tuple[int, Any]] = [(c_tgl, tanggal), (c_ven, vendor), (hm["status"], status)]
+    if insert:
+        updates.append((c_no, no))
+    total_formula = _cell(formulas, row, hm["total"]) if not insert else ""
+    if not total_formula.startswith("="):
+        updates.append((hm["total"], total))
+    if "keterangan" in hm and keterangan:
+        updates.append((hm["keterangan"], keterangan))
+    return RekapPlan(row=row, no=no, insert=insert, updates=updates)
+
+
+def plan_detail_write(values: list[list[str]], formulas: list[list[str]], items: list[dict], vendor: str,
+                      tanggal: str, po_no: int | None, start_after_last: bool) -> list[tuple[int, int, Any]]:
+    """Tulis baris barang ke tab detail/per-PO, mengikuti kolom yang sudah ada. Rumus TOTAL tidak ditimpa."""
+    hm = header_map(values[0] if values else [])
+    if "uraian" not in hm:
+        raise ValueError("Kolom URAIAN tidak ditemukan")
+    c_ur = hm["uraian"]
+    start = 1
+    if start_after_last:
+        for r in range(len(values) - 1, 0, -1):
+            if _cell(values, r, c_ur):
+                start = r + 1
+                break
+    else:
+        # tab per-PO: baris pertama yang uraiannya kosong
+        for r in range(1, len(values) + 1):
+            if not _cell(values, r, c_ur) and not _cell(values, r, hm.get("no", 0)).upper().startswith("TOTAL"):
+                start = r
+                break
+    out: list[tuple[int, int, Any]] = []
+    vendor_col = hm.get("vendor", hm.get("keterangan"))
+    for i, it in enumerate(items):
+        r = start + i
+        if _cell(values, r, hm.get("no", 0)).upper().startswith("TOTAL"):
+            raise ValueError("Tab detail penuh (sudah sampai baris TOTAL)")
+        if "no" in hm:
+            if start_after_last:
+                if i == 0 and po_no is not None:
+                    out.append((r, hm["no"], po_no))
+            else:
+                out.append((r, hm["no"], i + 1))
+        out.append((r, c_ur, it["uraian"]))
+        if "satuan" in hm:
+            out.append((r, hm["satuan"], it.get("satuan", "")))
+        if "volume" in hm:
+            out.append((r, hm["volume"], it.get("volume", "")))
+        if vendor_col is not None and (i == 0 or "vendor" in hm):
+            out.append((r, vendor_col, vendor))
+        if "keterangan" in hm and "vendor" in hm and it.get("keterangan"):
+            out.append((r, hm["keterangan"], it["keterangan"]))
+        if "harga" in hm:
+            out.append((r, hm["harga"], it.get("harga", "")))
+        if "total" in hm and not _cell(formulas, r, hm["total"]).startswith("="):
+            out.append((r, hm["total"], round(float(it.get("harga") or 0) * float(it.get("volume") or 0))))
+        if "tanggal" in hm and start_after_last:
+            out.append((r, hm["tanggal"], tanggal))
+    return out
+
+
+def match_score(query: str, *fields: str) -> int:
+    q = [t for t in re.findall(r"\w+", query.lower()) if t]
+    hay = " ".join(f.lower() for f in fields if f)
+    return sum(1 for t in q if t in hay)
+
+
+# ---------------------------------------------------------------- akses Google Sheets
+
+class Sheets:
+    CACHE_SECONDS = 300
+
+    def __init__(self, settings: Settings, gc=None):
+        import gspread  # impor di sini supaya tes helper tidak butuh kredensial
+        self.s = settings
+        self.gc = gc or gspread.service_account_from_dict(settings.google_credentials)
+        self._master = None
+        self._cache: dict[str, tuple[float, list[dict]]] = {}
+
+    # --- master
+    @property
+    def master(self):
+        if self._master is None:
+            self._master = self.gc.open_by_key(self.s.master_sheet_id)
+        return self._master
+
+    def _tab(self, title: str, header: list[str]):
+        try:
+            return self.master.worksheet(title)
+        except Exception:
+            ws = self.master.add_worksheet(title=title, rows=1000, cols=len(header))
+            ws.append_row(header)
+            return ws
+
+    def _records(self, title: str) -> list[dict]:
+        hit = self._cache.get(title)
+        if hit and time.time() - hit[0] < self.CACHE_SECONDS:
+            return hit[1]
+        rows = self.master.worksheet(title).get_all_records()
+        self._cache[title] = (time.time(), rows)
+        return rows
+
+    def cari_barang(self, query: str, limit: int = 12) -> list[dict]:
+        rows = self._records("Barang")
+        scored = [(match_score(query, str(r.get("Nama Barang", ""))), r) for r in rows]
+        scored = [x for x in scored if x[0] > 0]
+        scored.sort(key=lambda x: (-x[0], -int(x[1].get("Jumlah pembelian") or 0)))
+        return [r for _, r in scored[:limit]]
+
+    def cari_supplier(self, query: str, limit: int = 8) -> list[dict]:
+        rows = self._records("Supplier")
+        scored = [(match_score(query, str(r.get("Nama Supplier", "")), str(r.get("Nama lain di file PO", "")),
+                               str(r.get("Barang / jasa utama", ""))), r) for r in rows]
+        scored = [x for x in scored if x[0] > 0]
+        scored.sort(key=lambda x: -x[0])
+        return [r for _, r in scored[:limit]]
+
+    def kontak_supplier(self, nama: str) -> str:
+        for r in self._records("Supplier"):
+            if str(r.get("Nama Supplier", "")).strip().lower() == nama.strip().lower():
+                return str(r.get("Kontak WA", "")).strip()
+        return ""
+
+    def catat_permintaan(self, proyek: str, peminta: str, nomor: str, barang: str, tanggal_butuh: str,
+                         lokasi: str, catatan: str, now: datetime) -> str:
+        ws = self._tab("Permintaan", PERMINTAAN_HEADER)
+        n = len(ws.col_values(1))
+        rid = f"REQ-{now:%y%m%d}-{n:03d}"
+        ws.append_row([rid, now.strftime("%Y-%m-%d %H:%M"), proyek, peminta, nomor, barang, tanggal_butuh,
+                       lokasi, "perlu_dibeli", catatan], value_input_option="RAW")
+        return rid
+
+    # --- file PO proyek
+    def po_file(self, project: Project, when: date) -> dict | None:
+        files = self.gc.list_spreadsheet_files(folder_id=project.folder_id)
+        return pick_po_file(files, project, when)
+
+    def tulis_po(self, project: Project, when: datetime, vendor: str, items: list[dict], keterangan: str) -> dict:
+        f = self.po_file(project, when.date())
+        if not f:
+            raise LookupError(f"File PO bulan {MONTHS[when.month][0].title()} {when.year} untuk {project.nama} "
+                              f"belum ada di folder P.O. Minta Arif membuatnya dulu.")
+        sh = self.gc.open_by_key(f["id"])
+        tabs = sh.worksheets()
+        rekap = next((w for w in tabs if w.title.strip().lower().startswith("rekap")), None)
+        if rekap is None:
+            raise LookupError(f"Tab Rekap Payment tidak ditemukan di {f['name']}")
+        tanggal = when.strftime("%d-%m-%y")
+        total = round(sum(float(i.get("harga") or 0) * float(i.get("volume") or 0) for i in items))
+        values = rekap.get_all_values()
+        formulas = rekap.get(value_render_option="FORMULA") or []
+        plan = plan_rekap_write(values, formulas, tanggal, vendor, total, PENDING, keterangan)
+        if plan.insert:
+            rekap.insert_row([""], index=plan.row + 1)
+        rekap.batch_update([{"range": f"{col_letter(c)}{plan.row + 1}", "values": [[v]]} for c, v in plan.updates],
+                           value_input_option="RAW")
+
+        # Detail barang: tab per-PO (nama tab = nomor PO) bila ada, kalau tidak tab detail bulanan.
+        detail_tab = next((w for w in tabs if w.title.strip() == str(plan.no)), None)
+        per_po = detail_tab is not None
+        if not per_po:
+            for w in tabs:
+                t = w.title.strip()
+                if w is rekap or t.isdigit() or t.lower().startswith("catatan"):
+                    continue
+                head = w.row_values(1)
+                if any(_norm_header(h).startswith("uraian") for h in head):
+                    detail_tab = w
+                    break
+        lokasi_detail = "Keterangan Rekap Payment"
+        if detail_tab is not None:
+            dv = detail_tab.get_all_values()
+            df = detail_tab.get(value_render_option="FORMULA") or []
+            cells = plan_detail_write(dv, df, items, vendor, tanggal, plan.no, start_after_last=not per_po)
+            detail_tab.batch_update([{"range": f"{col_letter(c)}{r + 1}", "values": [[v]]} for r, c, v in cells],
+                                    value_input_option="RAW")
+            lokasi_detail = f"tab {detail_tab.title}"
+        return {"file": f["name"], "file_id": f["id"], "no": plan.no, "total": total, "detail": lokasi_detail,
+                "url": f"https://docs.google.com/spreadsheets/d/{f['id']}"}
+
+    def update_status_po(self, file_id: str, no: int, status: str, catatan: str) -> None:
+        sh = self.gc.open_by_key(file_id)
+        rekap = next(w for w in sh.worksheets() if w.title.strip().lower().startswith("rekap"))
+        values = rekap.get_all_values()
+        hm = header_map(values[0])
+        for r in range(1, len(values)):
+            if _cell(values, r, hm["no"]) in (str(no), f"{no}.0"):
+                data = [{"range": f"{col_letter(hm['status'])}{r + 1}", "values": [[status]]}]
+                if "keterangan" in hm and catatan:
+                    old = _cell(values, r, hm["keterangan"])
+                    data.append({"range": f"{col_letter(hm['keterangan'])}{r + 1}",
+                                 "values": [[f"{old}; {catatan}" if old else catatan]]})
+                rekap.batch_update(data, value_input_option="RAW")
+                return
+        raise LookupError(f"PO no {no} tidak ditemukan di Rekap Payment")
+
+    def rekap_bulan(self, project: Project, when: date) -> dict:
+        f = self.po_file(project, when)
+        if not f:
+            return {"error": "File PO bulan itu belum ada"}
+        sh = self.gc.open_by_key(f["id"])
+        rekap = next(w for w in sh.worksheets() if w.title.strip().lower().startswith("rekap"))
+        rows = [r for r in rekap.get_all_values()[1:] if len(r) > 2 and (r[1].strip() or r[2].strip())]
+        return {"file": f["name"], "baris": rows[:80]}
+
+    # --- draf PO (antrian persetujuan)
+    def tambah_draf(self, d: dict) -> None:
+        ws = self._tab("Draf PO", DRAF_HEADER)
+        ws.append_row([d.get(h, "") for h in DRAF_HEADER], value_input_option="RAW")
+
+    def _draf_rows(self):
+        ws = self._tab("Draf PO", DRAF_HEADER)
+        return ws, ws.get_all_values()
+
+    def ambil_draf(self, draf_id: str) -> dict | None:
+        _, rows = self._draf_rows()
+        for r in rows[1:]:
+            if r and r[0] == draf_id:
+                return dict(zip(DRAF_HEADER, r + [""] * (len(DRAF_HEADER) - len(r))))
+        return None
+
+    def daftar_draf(self, status: str | None = PENDING) -> list[dict]:
+        _, rows = self._draf_rows()
+        out = [dict(zip(DRAF_HEADER, r + [""] * (len(DRAF_HEADER) - len(r)))) for r in rows[1:] if r]
+        return [d for d in out if status is None or d["Status"] == status]
+
+    def ubah_draf(self, draf_id: str, **fields: str) -> None:
+        ws, rows = self._draf_rows()
+        for i, r in enumerate(rows[1:], start=2):
+            if r and r[0] == draf_id:
+                data = [{"range": f"{col_letter(DRAF_HEADER.index(k))}{i}", "values": [[v]]} for k, v in fields.items()]
+                ws.batch_update(data, value_input_option="RAW")
+                return
+        raise LookupError(draf_id)
+
+
+def rincian_text(items: list[dict]) -> str:
+    return json.dumps(items, ensure_ascii=False)

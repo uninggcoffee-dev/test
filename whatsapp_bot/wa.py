@@ -1,0 +1,137 @@
+"""Klien WhatsApp Cloud API (Meta) + parsing webhook.
+
+Aturan keamanan: pesan HANYA boleh dikirim ke nomor tim dan nomor pemilik. Pesan ke supplier tidak pernah
+dikirim oleh agent; agent hanya menyiapkan draf yang dikirim sendiri oleh pemilik.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import logging
+from typing import Iterable, Iterator
+
+import httpx
+
+log = logging.getLogger(__name__)
+
+REENGAGEMENT_ERROR = 131047  # di luar jendela 24 jam -> harus pakai template
+
+
+class NotAllowedRecipient(Exception):
+    pass
+
+
+class WhatsAppError(Exception):
+    def __init__(self, status: int, data: dict):
+        self.status = status
+        self.data = data
+        err = (data or {}).get("error", {})
+        self.code = err.get("code")
+        super().__init__(f"WhatsApp API {status}: {err.get('message') or data}")
+
+
+def verify_signature(app_secret: str, body: bytes, header: str | None) -> bool:
+    """Cek header X-Hub-Signature-256 supaya hanya Meta yang bisa memanggil webhook."""
+    if not header or not header.startswith("sha256="):
+        return False
+    expected = hmac.new(app_secret.encode(), body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, header.removeprefix("sha256="))
+
+
+def extract_messages(payload: dict) -> Iterator[dict]:
+    """Ambil pesan masuk dari payload webhook. Status pengiriman (sent/read) diabaikan."""
+    for entry in payload.get("entry", []) or []:
+        for change in entry.get("changes", []) or []:
+            value = change.get("value", {}) or {}
+            names = {c.get("wa_id"): (c.get("profile") or {}).get("name", "") for c in value.get("contacts", []) or []}
+            for m in value.get("messages", []) or []:
+                msg = {
+                    "id": m.get("id"),
+                    "from": m.get("from"),
+                    "name": names.get(m.get("from"), ""),
+                    "type": m.get("type"),
+                    "timestamp": m.get("timestamp"),
+                    "text": "",
+                    "image_id": None,
+                    "button_id": None,
+                }
+                t = m.get("type")
+                if t == "text":
+                    msg["text"] = (m.get("text") or {}).get("body", "")
+                elif t == "image":
+                    img = m.get("image") or {}
+                    msg["image_id"] = img.get("id")
+                    msg["text"] = img.get("caption", "")
+                elif t == "interactive":
+                    inter = m.get("interactive") or {}
+                    reply = inter.get("button_reply") or inter.get("list_reply") or {}
+                    msg["button_id"] = reply.get("id")
+                    msg["text"] = reply.get("title", "")
+                elif t == "button":  # balasan tombol template
+                    b = m.get("button") or {}
+                    msg["button_id"] = b.get("payload")
+                    msg["text"] = b.get("text", "")
+                yield msg
+
+
+class WhatsApp:
+    def __init__(self, token: str, phone_number_id: str, allowed: Iterable[str], api_version: str = "v21.0",
+                 http: httpx.Client | None = None):
+        self.base = f"https://graph.facebook.com/{api_version}"
+        self.phone_number_id = phone_number_id
+        self.allowed = set(allowed)
+        self.http = http or httpx.Client(timeout=30, headers={"Authorization": f"Bearer {token}"})
+
+    def _guard(self, to: str) -> None:
+        if to not in self.allowed:
+            raise NotAllowedRecipient(f"Nomor {to} bukan nomor tim/pemilik; agent tidak boleh mengirim pesan ke sana")
+
+    def _post(self, payload: dict) -> dict:
+        r = self.http.post(f"{self.base}/{self.phone_number_id}/messages", json=payload)
+        data = r.json() if r.content else {}
+        if r.status_code >= 400:
+            raise WhatsAppError(r.status_code, data)
+        return data
+
+    def send_text(self, to: str, body: str) -> None:
+        self._guard(to)
+        # Batas WA 4096 karakter per pesan: pecah bila perlu.
+        chunks = [body[i:i + 4000] for i in range(0, len(body), 4000)] or [""]
+        for chunk in chunks:
+            self._post({"messaging_product": "whatsapp", "to": to, "type": "text",
+                        "text": {"body": chunk, "preview_url": False}})
+
+    def send_buttons(self, to: str, body: str, buttons: list[tuple[str, str]]) -> None:
+        self._guard(to)
+        self._post({
+            "messaging_product": "whatsapp", "to": to, "type": "interactive",
+            "interactive": {
+                "type": "button",
+                "body": {"text": body[:1024]},
+                "action": {"buttons": [{"type": "reply", "reply": {"id": bid, "title": title[:20]}}
+                                       for bid, title in buttons[:3]]},
+            },
+        })
+
+    def send_template(self, to: str, name: str, lang: str, params: list[str]) -> None:
+        self._guard(to)
+        self._post({
+            "messaging_product": "whatsapp", "to": to, "type": "template",
+            "template": {"name": name, "language": {"code": lang},
+                         "components": [{"type": "body",
+                                         "parameters": [{"type": "text", "text": p[:1000]} for p in params]}]},
+        })
+
+    def mark_read(self, message_id: str) -> None:
+        try:
+            self._post({"messaging_product": "whatsapp", "status": "read", "message_id": message_id})
+        except Exception:  # tidak penting
+            log.debug("mark_read gagal", exc_info=True)
+
+    def download_media(self, media_id: str) -> tuple[bytes, str]:
+        meta = self.http.get(f"{self.base}/{media_id}")
+        meta.raise_for_status()
+        info = meta.json()
+        file = self.http.get(info["url"])
+        file.raise_for_status()
+        return file.content, info.get("mime_type", "image/jpeg")
