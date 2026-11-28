@@ -11,13 +11,11 @@ Panduan langkah demi langkah untuk agent AI. Aturan wajib ada di `CLAUDE.md`.
    material, `ALT-xxx` untuk alat, `JSA-xxx` untuk jasa/sewa).
 4. Tambahkan baris di `data/permintaan.csv` dengan status `baru`.
 
-## B. Cek stok
+## B. Tanpa pencatatan stok
 
-1. Hitung stok saat ini dari `data/stok.csv` (masuk − keluar).
-2. Kalau stok cukup: catat `keluar` ke proyek tujuan, ubah status permintaan menjadi `dipenuhi_dari_stok`.
-3. Kalau kurang: jumlah yang dibeli = kebutuhan − stok + (stok minimum jika perlu diisi ulang).
-   Ubah status permintaan menjadi `perlu_dibeli`.
-4. Setiap kali cek stok, laporkan juga barang lain yang sudah **di bawah stok minimum**.
+Tim tidak mencatat stok masuk/keluar. Setiap permintaan yang lengkap langsung diproses ke tahap pembelian
+(status `perlu_dibeli`). Jumlah yang dibeli = jumlah yang diminta lapangan. Kalau jumlahnya terlihat tidak wajar
+dibanding pembelian sebelumnya untuk proyek yang sama, tanyakan dulu ke peminta.
 
 ## C. Cari dan bandingkan harga
 
@@ -67,7 +65,6 @@ Panduan langkah demi langkah untuk agent AI. Aturan wajib ada di `CLAUDE.md`.
 2. Bandingkan dengan PO di Drive. Kalau kurang/rusak/retur: tulis di kolom catatan baris barang (mis. `Retur`)
    dan di Keterangan Rekap Payment, siapkan draf komplain.
 3. Kalau nota berbeda dari PO, sesuaikan tab per-PO dan pastikan totalnya sama dengan Rekap Payment.
-4. Tambahkan baris `masuk` di `data/stok.csv`, lalu `keluar` ke proyek jika langsung dipakai di sana.
 
 ## G. Pembayaran
 
@@ -78,6 +75,6 @@ Panduan langkah demi langkah untuk agent AI. Aturan wajib ada di `CLAUDE.md`.
 
 ## H. Laporan
 
-- **Mingguan**: PO yang masih terbuka, barang belum datang, stok di bawah minimum, tagihan jatuh tempo.
+- **Mingguan**: PO yang masih terbuka, barang belum datang, tagihan jatuh tempo.
 - **Bulanan**: total pembelian per proyek, per kategori, per supplier; perbandingan dengan anggaran;
   barang yang harganya naik.
