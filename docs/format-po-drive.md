@@ -15,6 +15,8 @@ mengikuti format yang sudah dipakai tim. Agent membaca dan menulis ke sana lewat
 
 Cari file dengan pencarian judul (mis. `title contains 'PO NOVEMBER'` + nama proyek). Kalau file bulan berjalan
 belum ada, **jangan buat sendiri**: minta Arif membuatnya (atau minta izin untuk menyalin file bulan sebelumnya).
+Setiap proyek/paket punya folder sendiri dan **file bulanan sendiri**. Meskipun kode proyeknya sama
+(mis. satu kode dengan beberapa paket), PO tiap paket dicatat di folder paket itu, jangan digabung.
 File berakhiran `- REVISI` adalah versi yang sudah dirapikan; utamakan file itu kalau ada.
 
 ## Isi satu spreadsheet bulanan
