@@ -37,9 +37,9 @@ Bahasa kerja: **Bahasa Indonesia**. Gunakan format Rupiah `Rp 1.250.000` dan tan
 |---|---|
 | **Google Drive: `P.O YTP <proyek>` / `PO <BULAN> <PROYEK> <TAHUN>`** | **Catatan resmi PO**: Rekap Payment, detail barang, tab per-PO. Format: `docs/format-po-drive.md` |
 | Google Drive: `Finance YTP <proyek>` | Catatan pembayaran finance — hanya dibaca untuk mencocokkan |
-| `data/barang.csv` | Daftar master barang: kode, nama, kategori (material/alat), satuan, spesifikasi, stok minimum |
+| **Google Drive: `Master Supplier & Barang (Purchasing AI)`**, tab `Barang` | Master barang: kode (MAT/ALT/JSA), nama, kategori, satuan, harga terakhir/terendah/tertinggi, supplier, stok minimum |
 | `data/stok.csv` | Mutasi stok: setiap barang masuk, keluar, atau dikembalikan, per proyek |
-| `data/supplier.csv` | Daftar supplier: kontak WhatsApp, link toko marketplace, barang yang dijual, penilaian |
+| Google Drive: `Master Supplier & Barang (Purchasing AI)`, tab `Supplier` | Master supplier: jenis, barang utama, total belanja, proyek, nama lain di file PO, kontak WA, catatan |
 | `data/permintaan.csv` | Permintaan barang dari proyek/lapangan |
 | `data/penawaran.csv` | Harga dari tiap supplier untuk tiap permintaan (bahan perbandingan) |
 | `data/proyek.csv` | Daftar proyek dan anggaran material |
@@ -78,7 +78,7 @@ Nilai setiap penawaran dengan urutan prioritas:
 1. **Spesifikasi sesuai** (merek, ukuran, mutu — mis. semen 50 kg, besi ulir 10 mm SNI, beton K-300). Tidak sesuai = gugur.
 2. **Total harga sampai lokasi** = harga barang + ongkir + biaya bongkar − diskon.
 3. **Waktu kirim** sesuai jadwal proyek.
-4. **Rekam jejak** supplier (`rating` di `data/supplier.csv`: ketepatan waktu, kualitas, kemudahan komplain).
+4. **Rekam jejak** supplier (kolom Catatan di tab Supplier: ketepatan waktu, kualitas, kemudahan komplain).
 5. **Cara bayar** (tempo lebih baik untuk arus kas, COD/transfer setelah barang datang lebih aman).
 
 Untuk marketplace: cek rating toko, jumlah terjual, ulasan terbaru, lokasi gudang (ongkir), dan apakah ada garansi
