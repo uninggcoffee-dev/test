@@ -160,7 +160,7 @@ pytest -q
 
 ## Tanya harga dan tawar ke supplier
 
-1. Daftarkan nomor supplier di `SUPPLIER_NUMBERS` (nama harus sama dengan kolom Nama Supplier di master).
+1. Isi nomor WA supplier di kolom `Kontak WA` tab Supplier spreadsheet master (dibaca bot tiap 5 menit, tanpa deploy ulang). `SUPPLIER_NUMBERS` tetap bisa dipakai sebagai tambahan.
 2. Buat template `tanya_harga`: `bash deploy/template.sh <WABA_ID>`, tunggu status APPROVED.
 3. Pasang metode pembayaran di Meta Business (pesan pertama dari bisnis ke supplier berbayar per percakapan).
 4. Deploy ulang. Penawaran dicatat di tab `Penawaran` spreadsheet master.

@@ -287,6 +287,19 @@ class Sheets:
         scored.sort(key=lambda x: -x[0])
         return [r for _, r in scored[:limit]]
 
+    def nomor_supplier(self) -> dict[str, str]:
+        """Nomor WA dari kolom 'Kontak WA' tab Supplier -> nama supplier baku. Satu sel boleh berisi beberapa nomor
+        dipisah koma/garis miring."""
+        from .config import normalize_number
+        out: dict[str, str] = {}
+        for r in self._records("Supplier"):
+            nama = str(r.get("Nama Supplier", "")).strip()
+            for raw in re.split(r"[,/;\n]+", str(r.get("Kontak WA", ""))):
+                num = normalize_number(raw)
+                if nama and len(num) >= 10:
+                    out[num] = nama
+        return out
+
     def kontak_supplier(self, nama: str) -> str:
         for r in self._records("Supplier"):
             if str(r.get("Nama Supplier", "")).strip().lower() == nama.strip().lower():

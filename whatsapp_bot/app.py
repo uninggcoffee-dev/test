@@ -34,6 +34,7 @@ class Bot:
                                  self.s.wa_api_version, suppliers=getattr(self.s, "suppliers", {}))
         self.sheets = sheets or Sheets(self.s)
         self.store = store or Store(self.s.db_path)
+        self._env_suppliers = dict(getattr(self.s, "suppliers", {}) or {})
         self.desk = SupplierDesk(self.s, self.sheets, self.wa, self.store, self.notify_internal)
         self.approvals = Approvals(self.s, self.sheets, self.wa, self.store)
         self.agent = agent or PurchasingAgent(self.s, self.sheets, self.approvals.notify, desk=self.desk)
@@ -48,7 +49,24 @@ class Bot:
         except Exception:
             log.warning("Gagal mengabari %s", to, exc_info=True)
 
+    def refresh_suppliers(self) -> None:
+        """Gabungkan nomor supplier dari SUPPLIER_NUMBERS dan kolom Kontak WA di master (cache 5 menit)."""
+        if not hasattr(self.sheets, "nomor_supplier"):
+            return
+        try:
+            dari_sheet = self.sheets.nomor_supplier()
+        except Exception:
+            log.warning("Gagal membaca Kontak WA supplier", exc_info=True)
+            return
+        merged = {n: v for n, v in dari_sheet.items() if n not in self.s.allowed_numbers}
+        merged.update(self._env_suppliers)
+        self.s.suppliers.clear()
+        self.s.suppliers.update(merged)
+        if hasattr(self.wa, "suppliers"):
+            self.wa.suppliers = set(merged) - self.s.allowed_numbers
+
     def handle(self, msg: dict) -> None:
+        self.refresh_suppliers()
         sender = normalize_number(msg.get("from", ""))
         suppliers = getattr(self.s, "suppliers", {})
         if sender not in self.s.allowed_numbers and sender not in suppliers:

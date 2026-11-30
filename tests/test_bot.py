@@ -539,3 +539,27 @@ def test_owner_only_limit_tool():
                                     "lokasi_kirim": "Site", "tanggal_butuh": "2026-12-05",
                                     "batas_harga_total": 999})
     assert calls == [None]  # batas dari tim lapangan diabaikan
+
+
+def test_supplier_numbers_from_master_sheet(tmp_path):
+    from whatsapp_bot.app import Bot
+
+    class Cfg(SupCfg):
+        def __init__(self):
+            self.suppliers = {"62877": "UD Berkah"}  # dari SUPPLIER_NUMBERS
+
+    class SheetSup(PenawaranSheets):
+        def nomor_supplier(self):
+            return {"6281234567890": "TB Maju", "62811": "Nomor Arif"}
+
+    class Silent:
+        def reply(self, *a, **k):
+            return ""
+
+    cfg, wa = Cfg(), SupWA()
+    wa.suppliers = set()
+    bot = Bot(settings=cfg, sheets=SheetSup(), wa=wa, agent=Silent(), store=Store(str(tmp_path / "c.db")),
+              supplier_agent=Silent())
+    bot.refresh_suppliers()
+    assert cfg.suppliers == {"6281234567890": "TB Maju", "62877": "UD Berkah"}  # nomor internal tidak jadi supplier
+    assert wa.suppliers == {"6281234567890", "62877"}
