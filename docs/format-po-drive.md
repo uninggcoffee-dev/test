@@ -55,6 +55,11 @@ Dipakai bila satu PO berisi banyak barang (mis. nota toko bangunan). Kolom sama 
 ditambah kolom catatan (mis. `Retur`), dan baris terakhir `TOTAL`. Di tab detail bulanan cukup ditulis
 satu baris `Material` dengan total PO tersebut.
 
+**Tab `TEMPLATE`.** Kalau file bulanan tidak punya tab detail bulanan (seperti file Polman, yang memakai tab per
+tanggal), agent menyalin tab `TEMPLATE` menjadi tab per-PO baru bernama nomor PO. Isinya kolom NO., URAIAN,
+SATUAN, VOLUME, KETERANGAN (nama supplier), HARGA, TOTAL (rumus `=VOLUME*HARGA`), Tanggal, lalu baris `TOTAL`.
+`Total P.O` di Rekap Payment diisi rumus yang menunjuk sel TOTAL tab itu, sama seperti cara tim.
+
 **Cek wajib:** jumlah TOTAL di tab per-PO harus sama dengan `Total P.O` di Rekap Payment.
 Kalau beda, tulis di Keterangan (contoh: "Rincian di tab 11 berjumlah RpX, selisih RpY. Cek nota").
 

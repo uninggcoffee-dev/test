@@ -189,7 +189,7 @@ def plan_detail_write(values: list[list[str]], formulas: list[list[str]], items:
             out.append((r, hm["satuan"], it.get("satuan", "")))
         if "volume" in hm:
             out.append((r, hm["volume"], it.get("volume", "")))
-        if vendor_col is not None and (i == 0 or "vendor" in hm):
+        if vendor_col is not None and (i == 0 or "vendor" in hm or not start_after_last):
             out.append((r, vendor_col, vendor))
         if "keterangan" in hm and "vendor" in hm and it.get("keterangan"):
             out.append((r, hm["keterangan"], it["keterangan"]))
@@ -197,9 +197,20 @@ def plan_detail_write(values: list[list[str]], formulas: list[list[str]], items:
             out.append((r, hm["harga"], it.get("harga", "")))
         if "total" in hm and not _cell(formulas, r, hm["total"]).startswith("="):
             out.append((r, hm["total"], round(float(it.get("harga") or 0) * float(it.get("volume") or 0))))
-        if "tanggal" in hm and start_after_last:
+        if "tanggal" in hm:
             out.append((r, hm["tanggal"], tanggal))
     return out
+
+
+def rekap_total_formula(values: list[list[str]], tab_title: str) -> str | None:
+    """Rumus Total P.O di Rekap yang menunjuk sel TOTAL tab per-PO, mis. ='3'!G25 (seperti yang dipakai tim)."""
+    hm = header_map(values[0] if values else [])
+    if "total" not in hm:
+        return None
+    for r in range(1, len(values)):
+        if _cell(values, r, hm.get("no", 0)).upper().startswith("TOTAL"):
+            return f"='{tab_title}'!{col_letter(hm['total'])}{r + 1}"
+    return None
 
 
 def match_score(query: str, *fields: str) -> int:
@@ -319,12 +330,17 @@ class Sheets:
         if not per_po:
             for w in tabs:
                 t = w.title.strip()
-                if w is rekap or t.isdigit() or t.lower().startswith("catatan"):
+                if w is rekap or t.isdigit() or t.lower().startswith(("catatan", "template")):
                     continue
                 head = w.row_values(1)
                 if any(_norm_header(h).startswith("uraian") for h in head):
                     detail_tab = w
                     break
+        # Tidak ada tab per-PO maupun tab detail bulanan: buat tab per-PO dari tab TEMPLATE (bila ada).
+        template = next((w for w in tabs if w.title.strip().lower().startswith("template")), None)
+        if detail_tab is None and template is not None:
+            detail_tab = sh.duplicate_sheet(template.id, insert_sheet_index=len(tabs), new_sheet_name=str(plan.no))
+            per_po = True
         lokasi_detail = "Keterangan Rekap Payment"
         if detail_tab is not None:
             dv = detail_tab.get_all_values()
@@ -333,6 +349,11 @@ class Sheets:
             detail_tab.batch_update([{"range": f"{col_letter(c)}{r + 1}", "values": [[v]]} for r, c, v in cells],
                                     value_input_option="RAW")
             lokasi_detail = f"tab {detail_tab.title}"
+            if per_po:
+                ref = rekap_total_formula(dv, detail_tab.title)
+                hm_r = header_map(values[0])
+                if ref and not _cell(formulas, plan.row, hm_r["total"]).startswith("="):
+                    rekap.update_acell(f"{col_letter(hm_r['total'])}{plan.row + 1}", ref)
         return {"file": f["name"], "file_id": f["id"], "no": plan.no, "total": total, "detail": lokasi_detail,
                 "url": f"https://docs.google.com/spreadsheets/d/{f['id']}"}
 

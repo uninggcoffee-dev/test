@@ -263,3 +263,76 @@ def test_google_client_uses_default_credentials(monkeypatch):
     assert _google_client(fake, None)[0] == "client"
     assert seen["scopes"] == GOOGLE_SCOPES
     assert _google_client(fake, {"x": 1}) == ("sa", {"x": 1})
+
+
+class _FakeWS:
+    def __init__(self, title, rows, formulas=None, id=0):
+        self.title, self.rows, self.id = title, [list(r) for r in rows], id
+        self.formulas = formulas if formulas is not None else [list(r) for r in rows]
+        self.cells = {}
+
+    def get_all_values(self):
+        return self.rows
+
+    def get(self, value_render_option=None):
+        return self.formulas
+
+    def row_values(self, n):
+        return self.rows[n - 1]
+
+    def insert_row(self, values, index):
+        self.rows.insert(index - 1, [""] * len(self.rows[0]))
+        self.formulas.insert(index - 1, [""] * len(self.rows[0]))
+
+    def batch_update(self, data, value_input_option=None):
+        for d in data:
+            self.cells[d["range"]] = d["values"][0][0]
+
+    def update_acell(self, label, value):
+        self.cells[label] = value
+
+
+def test_tulis_po_creates_tab_from_template():
+    from datetime import datetime
+    from whatsapp_bot.config import Project
+    from whatsapp_bot.sheets import Sheets
+    rekap = _FakeWS("Rekap Payment 2026", [["No", "Tanggal", "Nama Vendor", "Total P.O", "Status", "Keterangan"],
+                                           ["TOTAL", "", "", "0", "", ""]],
+                    [["No", "Tanggal", "Nama Vendor", "Total P.O", "Status", "Keterangan"],
+                     ["TOTAL", "", "", "=SUM(D2:D2)", "", ""]])
+    tmpl_rows = [["NO.", "URAIAN", "SATUAN", "VOLUME", "KETERANGAN", "HARGA", "TOTAL", "Tanggal"]] + \
+        [[str(i), "", "", "", "", "", "0", ""] for i in range(1, 4)] + [["TOTAL", "", "", "", "", "", "0", ""]]
+    tmpl_f = [tmpl_rows[0]] + [[str(i), "", "", "", "", "", f"=D{i+1}*F{i+1}", ""] for i in range(1, 4)] + \
+        [["TOTAL", "", "", "", "", "", "=SUM(G2:G4)", ""]]
+    template = _FakeWS("TEMPLATE", tmpl_rows, tmpl_f, id=7)
+    created = {}
+
+    class _Sh:
+        def worksheets(self):
+            return [rekap, template]
+
+        def duplicate_sheet(self, sid, insert_sheet_index=None, new_sheet_name=None):
+            assert sid == 7
+            ws = _FakeWS(new_sheet_name, tmpl_rows, tmpl_f)
+            created["ws"] = ws
+            return ws
+
+    class _Gc:
+        def list_spreadsheet_files(self, folder_id):
+            return [{"id": "f1", "name": "PO DESEMBER POLMAN 2026"}]
+
+        def open_by_key(self, key):
+            return _Sh()
+
+    s = Sheets.__new__(Sheets)
+    s.gc = _Gc()
+    proj = Project("POLMAN", "YTP 917 Polewali Mandar", "folder", "POLMAN")
+    res = s.tulis_po(proj, datetime(2026, 12, 3, 9), "TB Fajar",
+                     [{"uraian": "Semen 50 kg", "satuan": "Zak", "volume": 10, "harga": 51500},
+                      {"uraian": "Pasir", "satuan": "M3", "volume": 2, "harga": 250000}], "")
+    ws = created["ws"]
+    assert ws.title == "1" and res["detail"] == "tab 1"
+    assert ws.cells["B2"] == "Semen 50 kg" and ws.cells["E2"] == "TB Fajar" and ws.cells["E3"] == "TB Fajar"
+    assert "G2" not in ws.cells  # rumus total baris tidak ditimpa
+    assert rekap.cells["D2"] == "='1'!G5"  # Total P.O menunjuk TOTAL tab per-PO
+    assert rekap.cells["E2"] == PENDING
