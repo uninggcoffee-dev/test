@@ -41,7 +41,7 @@ Tim lapangan (WA) ──► Nomor WA agent ──► Server agent (webhook) ─�
 |---|---|---|
 | 1. Nomor HP baru khusus agent | Arif | Nomor yang **belum** dipakai di aplikasi WhatsApp/WA Business |
 | 2. Akun Meta Business + aplikasi WhatsApp | Arif | Phone Number ID, token, app secret |
-| 3. Service account Google | Arif (bisa dipandu) | File JSON kunci + email service account |
+| 3. Service account Google | Arif (bisa dipandu) | Email service account (tanpa file kunci kalau di Cloud Run) |
 | 4. Kunci API Claude | Arif | `ANTHROPIC_API_KEY` |
 | 5. Hosting server | Arif / developer | Alamat `https://.../webhook` |
 | 6. Hubungkan webhook di Meta | Arif / developer | Agent mulai membalas |
@@ -78,8 +78,9 @@ Tanpa template, permintaan persetujuan tertunda sampai Arif mengirim pesan apa s
 
 1. Buka https://console.cloud.google.com → buat project (mis. `purchasing-agent`).
 2. **APIs & Services → Enable APIs**: aktifkan **Google Sheets API** dan **Google Drive API**.
-3. **IAM & Admin → Service accounts → Create** → setelah jadi, buka tab **Keys → Add key → JSON**. File JSON ini
-   rahasia: jangan dikirim di chat dan jangan masuk repo. Isi ke `GOOGLE_SERVICE_ACCOUNT_JSON` di hosting.
+3. **IAM & Admin → Service accounts → Create**. Di Cloud Run **tidak perlu file kunci**: jalankan server sebagai
+   service account ini (`--service-account`) dan kosongkan `GOOGLE_SERVICE_ACCOUNT_JSON`. File kunci JSON hanya
+   perlu untuk hosting di luar Google Cloud. File itu rahasia: jangan dikirim di chat dan jangan masuk repo.
 4. Salin email service account (`...@...iam.gserviceaccount.com`), lalu di Google Drive **bagikan sebagai Editor**:
    - spreadsheet **Master Supplier & Barang (Purchasing AI)**
    - folder **P.O YTP 917 POLMAN**, **P.O YTP 917/Polman (Paket 3)**, dan **P.O YTP Purbalingga**
@@ -99,11 +100,12 @@ Server ini aplikasi Python kecil (`Dockerfile` sudah ada). Contoh di Google Clou
 ```bash
 gcloud run deploy purchasing-agent --source . --region asia-southeast2 \
   --no-cpu-throttling --min-instances 1 --max-instances 1 \
+  --service-account <email-service-account> \
   --set-env-vars-file env.yaml
 ```
 
 - `--no-cpu-throttling` dan `--min-instances 1` wajib: pesan diproses setelah webhook dijawab, jadi server harus tetap hidup.
-- Simpan rahasia (token WA, kunci API, JSON service account) di **Secret Manager**, bukan di file yang di-commit.
+- Simpan rahasia (token WA, app secret, kunci API) di **Secret Manager**, bukan di file yang di-commit.
 - Hosting lain (VPS, Railway, Render, Fly.io) juga bisa, asalkan punya alamat HTTPS publik.
 
 ### 6. Hubungkan webhook

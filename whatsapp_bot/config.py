@@ -33,7 +33,7 @@ class Settings:
     team: dict[str, str]                 # nomor -> nama
     master_sheet_id: str
     projects: list[Project]
-    google_credentials: dict
+    google_credentials: dict | None  # None = pakai akun bawaan server (Cloud Run)
     wa_api_version: str = "v21.0"
     claude_model: str = "claude-opus-5-5"
     approval_template: str = ""          # nama template WA untuk persetujuan di luar jendela 24 jam
@@ -67,10 +67,11 @@ def _parse_team(raw: str) -> dict[str, str]:
     return team
 
 
-def _load_credentials(raw: str) -> dict:
+def _load_credentials(raw: str) -> dict | None:
+    """JSON atau path file kunci. Kosong = pakai akun layanan bawaan server (tanpa file kunci)."""
     raw = (raw or "").strip()
     if not raw:
-        raise RuntimeError("GOOGLE_SERVICE_ACCOUNT_JSON belum diisi")
+        return None
     if raw.startswith("{"):
         return json.loads(raw)
     with open(raw, encoding="utf-8") as f:
