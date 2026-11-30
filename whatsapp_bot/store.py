@@ -33,6 +33,12 @@ class Store:
             self.db.execute("INSERT INTO history VALUES (?, ?, ?, ?)", (sender, role, content, time.time()))
             self.db.commit()
 
+    def last_user_ts(self, sender: str) -> float:
+        """Waktu pesan terakhir DARI nomor ini (untuk jendela layanan 24 jam WhatsApp). 0 kalau belum pernah."""
+        with self.lock:
+            row = self.db.execute("SELECT MAX(ts) FROM history WHERE sender=? AND role='user'", (sender,)).fetchone()
+        return float(row[0] or 0)
+
     def history(self, sender: str, limit: int = 20, max_age_days: int = 7) -> list[dict]:
         cutoff = time.time() - max_age_days * 86400
         with self.lock:

@@ -1,13 +1,14 @@
 """Klien WhatsApp Cloud API (Meta) + parsing webhook.
 
-Aturan keamanan: pesan HANYA boleh dikirim ke nomor tim dan nomor pemilik. Pesan ke supplier tidak pernah
-dikirim oleh agent; agent hanya menyiapkan draf yang dikirim sendiri oleh pemilik.
+Aturan keamanan: pesan biasa HANYA boleh dikirim ke nomor tim dan nomor pemilik. Pesan ke supplier hanya lewat
+`send_supplier_*`, dan hanya ke nomor supplier yang didaftarkan Arif (SUPPLIER_NUMBERS). Nomor lain selalu ditolak.
 """
 from __future__ import annotations
 
 import hashlib
 import hmac
 import logging
+import re
 from typing import Iterable, Iterator
 
 import httpx
@@ -15,6 +16,13 @@ import httpx
 log = logging.getLogger(__name__)
 
 REENGAGEMENT_ERROR = 131047  # di luar jendela 24 jam -> harus pakai template
+
+
+def template_param(text: str, limit: int = 900) -> str:
+    """Parameter template WA tidak boleh berisi baris baru/tab atau lebih dari 4 spasi berturut-turut."""
+    text = re.sub(r"[\r\n\t]+", "; ", str(text or "-"))
+    text = re.sub(r" {2,}", " ", text).strip() or "-"
+    return text[:limit]
 
 
 class NotAllowedRecipient(Exception):
@@ -76,10 +84,11 @@ def extract_messages(payload: dict) -> Iterator[dict]:
 
 class WhatsApp:
     def __init__(self, token: str, phone_number_id: str, allowed: Iterable[str], api_version: str = "v21.0",
-                 http: httpx.Client | None = None):
+                 http: httpx.Client | None = None, suppliers: Iterable[str] = ()):
         self.base = f"https://graph.facebook.com/{api_version}"
         self.phone_number_id = phone_number_id
         self.allowed = set(allowed)
+        self.suppliers = set(suppliers) - self.allowed
         self.http = http or httpx.Client(timeout=30, headers={"Authorization": f"Bearer {token}"})
 
     def _guard(self, to: str) -> None:
@@ -93,8 +102,23 @@ class WhatsApp:
             raise WhatsAppError(r.status_code, data)
         return data
 
+    def _guard_supplier(self, to: str) -> None:
+        if to not in self.suppliers:
+            raise NotAllowedRecipient(f"Nomor {to} bukan supplier terdaftar; agent tidak boleh mengirim pesan ke sana")
+
+    def send_supplier_text(self, to: str, body: str) -> None:
+        self._guard_supplier(to)
+        self._send_text(to, body)
+
+    def send_supplier_template(self, to: str, name: str, lang: str, params: list[str]) -> None:
+        self._guard_supplier(to)
+        self._send_template(to, name, lang, params)
+
     def send_text(self, to: str, body: str) -> None:
         self._guard(to)
+        self._send_text(to, body)
+
+    def _send_text(self, to: str, body: str) -> None:
         # Batas WA 4096 karakter per pesan: pecah bila perlu.
         chunks = [body[i:i + 4000] for i in range(0, len(body), 4000)] or [""]
         for chunk in chunks:
@@ -115,11 +139,14 @@ class WhatsApp:
 
     def send_template(self, to: str, name: str, lang: str, params: list[str]) -> None:
         self._guard(to)
+        self._send_template(to, name, lang, params)
+
+    def _send_template(self, to: str, name: str, lang: str, params: list[str]) -> None:
         self._post({
             "messaging_product": "whatsapp", "to": to, "type": "template",
             "template": {"name": name, "language": {"code": lang},
                          "components": [{"type": "body",
-                                         "parameters": [{"type": "text", "text": p[:1000]} for p in params]}]},
+                                         "parameters": [{"type": "text", "text": template_param(p)} for p in params]}]},
         })
 
     def mark_read(self, message_id: str) -> None:

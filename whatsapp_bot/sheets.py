@@ -27,6 +27,9 @@ PERMINTAAN_HEADER = ["ID", "Tanggal", "Proyek", "Peminta", "Nomor peminta", "Bar
 DRAF_HEADER = ["ID", "Dibuat", "Proyek", "File PO", "File ID", "No PO", "Vendor", "Total", "Rincian",
                "Pembanding", "Peminta", "Nomor peminta", "Status", "Draf pesan supplier", "Notif terkirim",
                "Diputuskan"]
+PENAWARAN_HEADER = ["ID", "Dibuat", "Proyek", "ID permintaan", "Supplier", "Nomor supplier", "Barang",
+                    "Lokasi kirim", "Tanggal butuh", "Harga maks", "Status", "Penawaran", "Total", "Ongkir",
+                    "Waktu kirim", "Cara bayar", "Putaran tawar", "Peminta", "Nomor peminta", "Diperbarui", "Catatan"]
 PENDING = "Menunggu Persetujuan"
 
 
@@ -411,6 +414,30 @@ class Sheets:
                 ws.batch_update(data, value_input_option="RAW")
                 return
         raise LookupError(draf_id)
+
+    # --- penawaran supplier (tanya harga & tawar)
+    def _penawaran_rows(self):
+        ws = self._tab("Penawaran", PENAWARAN_HEADER)
+        return ws, ws.get_all_values()
+
+    def tambah_penawaran(self, d: dict) -> None:
+        ws = self._tab("Penawaran", PENAWARAN_HEADER)
+        ws.append_row([d.get(h, "") for h in PENAWARAN_HEADER], value_input_option="RAW")
+
+    def daftar_penawaran(self, **filters: str) -> list[dict]:
+        _, rows = self._penawaran_rows()
+        out = [dict(zip(PENAWARAN_HEADER, r + [""] * (len(PENAWARAN_HEADER) - len(r)))) for r in rows[1:] if r]
+        return [d for d in out if all(str(d.get(k, "")) == str(v) for k, v in filters.items())]
+
+    def ubah_penawaran(self, pid: str, **fields: Any) -> None:
+        ws, rows = self._penawaran_rows()
+        for i, r in enumerate(rows[1:], start=2):
+            if r and r[0] == pid:
+                data = [{"range": f"{col_letter(PENAWARAN_HEADER.index(k))}{i}", "values": [[v]]}
+                        for k, v in fields.items()]
+                ws.batch_update(data, value_input_option="RAW")
+                return
+        raise LookupError(pid)
 
 
 def rincian_text(items: list[dict]) -> str:

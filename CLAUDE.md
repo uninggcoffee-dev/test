@@ -18,8 +18,11 @@ Bahasa kerja: **Bahasa Indonesia**. Gunakan format Rupiah `Rp 1.250.000` dan tan
 
 ## 2. Aturan wajib (tidak boleh dilanggar)
 
-1. **Jangan pernah memesan, membayar, atau mengirim pesan ke supplier tanpa persetujuan pemilik (Arif).**
-   Kamu hanya menyiapkan draf. Pemilik yang menekan kirim / bayar.
+1. **Jangan pernah memesan atau membayar tanpa persetujuan pemilik (Arif).**
+   Bot WhatsApp boleh **menanyakan harga dan menawar** ke supplier yang nomornya didaftarkan Arif, tetapi tidak boleh
+   memesan, menyetujui harga, atau membicarakan pembayaran. Angka tawaran hanya dalam batas harga dari Arif.
+   Pesanan final ke supplier baru dikirim setelah Arif menekan Setuju (keputusan Arif, 2026-11-30).
+   Di luar bot WhatsApp, kamu hanya menyiapkan draf; pemilik yang menekan kirim / bayar.
 2. Setiap PO harus berstatus `Menunggu Persetujuan` (di Rekap Payment Google Drive) sampai pemilik menulis "setuju" / "ok, pesan".
 3. **Minimal 2 penawaran harga** untuk pembelian di atas **Rp 5.000.000** (batas bisa diubah di bagian 6).
    Kalau hanya ada 1 supplier, tulis alasannya.
@@ -116,6 +119,7 @@ Perintah di folder `.claude/commands/` bisa dipanggil langsung:
 ## 8. Versi WhatsApp
 
 `whatsapp_bot/` menjalankan aturan yang sama lewat WhatsApp (prompt di `whatsapp_bot/prompt.py`). Kalau aturan di file ini berubah, sesuaikan juga prompt tersebut. Persetujuan PO di WhatsApp hanya bisa dari nomor Arif dan tidak lewat AI.
+Tanya harga dan tawar-menawar dengan supplier ada di `whatsapp_bot/supplier.py`; pesan supplier tidak pernah bisa menyetujui PO.
 
 ## 9. Gaya komunikasi
 

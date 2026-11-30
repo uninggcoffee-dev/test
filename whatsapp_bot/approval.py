@@ -1,5 +1,6 @@
 """Persetujuan PO oleh pemilik. Logika ini sengaja TIDAK lewat AI: hanya tombol/teks dari nomor pemilik yang bisa
-menyetujui atau menolak, sehingga pesan lain (termasuk yang mencoba menipu agent) tidak bisa menyetujui PO."""
+menyetujui atau menolak, sehingga pesan lain (termasuk yang mencoba menipu agent) tidak bisa menyetujui PO.
+Pesanan final ke supplier hanya dikirim dari sini, setelah Arif menekan Setuju."""
 from __future__ import annotations
 
 import json
@@ -55,8 +56,24 @@ def wa_link(number: str, text: str) -> str:
 
 
 class Approvals:
-    def __init__(self, settings, sheets, wa):
-        self.s, self.sheets, self.wa = settings, sheets, wa
+    def __init__(self, settings, sheets, wa, store=None):
+        self.s, self.sheets, self.wa, self.store = settings, sheets, wa, store
+
+    def _kirim_ke_supplier(self, vendor: str, pesan: str) -> bool:
+        """Kirim pesanan final ke supplier terdaftar. Hanya dipanggil dari decide() setelah Arif setuju.
+        Hanya bila supplier membalas dalam 23 jam terakhir (jendela layanan WA); kalau tidak, Arif kirim manual."""
+        import time
+        num = self.s.supplier_number(vendor) if hasattr(self.s, "supplier_number") else ""
+        if not num or not pesan or self.store is None:
+            return False
+        if time.time() - self.store.last_user_ts(num) > 23 * 3600:
+            return False
+        try:
+            self.wa.send_supplier_text(num, pesan)
+        except Exception:
+            return False
+        self.store.add(num, "assistant", pesan)
+        return True
 
     def notify(self, d: dict) -> str:
         """Kirim permintaan persetujuan ke pemilik. Kembalikan keterangan untuk agent."""
@@ -93,11 +110,16 @@ class Approvals:
             self.sheets.update_status_po(d["File ID"], no, "Sedang Proses", f"Disetujui Arif {stamp}")
             self.sheets.ubah_draf(draf_id, Status="Disetujui", Diputuskan=stamp)
             pesan = d.get("Draf pesan supplier") or ""
-            link = wa_link(self.sheets.kontak_supplier(d["Vendor"]), pesan)
-            reply = (f"✅ PO {draf_id} disetujui dan status di file PO jadi *Sedang Proses*.\n\n"
-                     f"Silakan kirim pesan ini ke {d['Vendor']}:\n\n{pesan}")
-            reply += f"\n\nKetuk untuk membuka chat supplier dengan pesan siap kirim:\n{link}" if link else \
-                "\n\n(Kontak WA supplier belum ada di spreadsheet master, jadi salin pesannya manual.)"
+            if self._kirim_ke_supplier(d["Vendor"], pesan):
+                reply = (f"✅ PO {draf_id} disetujui, status di file PO jadi *Sedang Proses*, dan pesanan sudah "
+                         f"dikirim bot ke {d['Vendor']}:\n\n{pesan}")
+            else:
+                nomor = self.s.supplier_number(d["Vendor"]) if hasattr(self.s, "supplier_number") else ""
+                link = wa_link(nomor or self.sheets.kontak_supplier(d["Vendor"]), pesan)
+                reply = (f"✅ PO {draf_id} disetujui dan status di file PO jadi *Sedang Proses*.\n\n"
+                         f"Silakan kirim pesan ini ke {d['Vendor']}:\n\n{pesan}")
+                reply += f"\n\nKetuk untuk membuka chat supplier dengan pesan siap kirim:\n{link}" if link else \
+                    "\n\n(Kontak WA supplier belum ada di spreadsheet master, jadi salin pesannya manual.)"
             peminta_msg = f"PO {draf_id} untuk {d['Vendor']} sudah disetujui Arif dan sedang dipesan."
         else:
             self.sheets.update_status_po(d["File ID"], no, "Dibatalkan", f"Ditolak Arif {stamp}")
