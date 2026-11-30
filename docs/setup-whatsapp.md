@@ -108,6 +108,18 @@ gcloud run deploy purchasing-agent --source . --region asia-southeast2 \
 - Simpan rahasia (token WA, app secret, kunci API) di **Secret Manager**, bukan di file yang di-commit.
 - Hosting lain (VPS, Railway, Render, Fly.io) juga bisa, asalkan punya alamat HTTPS publik.
 
+**Cara cepat di Cloud Shell** (skrip ada di folder `deploy/`):
+
+```bash
+git clone https://github.com/uninggcoffee-dev/test && cd test
+bash deploy/siapkan.sh          # aktifkan layanan, buat tempat kunci rahasia, beri akses ke akun bot
+# pemilik menempel ANTHROPIC_API_KEY, WA_TOKEN, WA_APP_SECRET di Secret Manager (Add new version)
+cp deploy/config.env.example deploy/config.env   # isi nomor, ID spreadsheet, ID folder
+bash deploy/deploy.sh           # deploy ke Cloud Run, mencetak Callback URL untuk Meta
+```
+
+`WA_VERIFY_TOKEN` dibuat acak oleh `siapkan.sh`. Pemilik menyalinnya dari Secret Manager ke kolom Verify token di Meta.
+
 ### 6. Hubungkan webhook
 
 Di aplikasi Meta → **WhatsApp → Configuration**:
