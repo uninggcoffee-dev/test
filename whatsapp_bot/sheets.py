@@ -210,13 +210,28 @@ def match_score(query: str, *fields: str) -> int:
 
 # ---------------------------------------------------------------- akses Google Sheets
 
+GOOGLE_SCOPES = [
+    "https://www.googleapis.com/auth/spreadsheets",
+    "https://www.googleapis.com/auth/drive",
+]
+
+
+def _google_client(gspread, credentials: dict | None):
+    """Pakai file kunci kalau diisi; kalau tidak, pakai akun layanan bawaan Cloud Run."""
+    if credentials:
+        return gspread.service_account_from_dict(credentials, scopes=GOOGLE_SCOPES)
+    import google.auth
+    creds, _ = google.auth.default(scopes=GOOGLE_SCOPES)
+    return gspread.authorize(creds)
+
+
 class Sheets:
     CACHE_SECONDS = 300
 
     def __init__(self, settings: Settings, gc=None):
         import gspread  # impor di sini supaya tes helper tidak butuh kredensial
         self.s = settings
-        self.gc = gc or gspread.service_account_from_dict(settings.google_credentials)
+        self.gc = gc or _google_client(gspread, settings.google_credentials)
         self._master = None
         self._cache: dict[str, tuple[float, list[dict]]] = {}
 

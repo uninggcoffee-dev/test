@@ -244,3 +244,22 @@ def test_bot_routes_owner_button_without_ai(tmp_path):
     bot.agent = Echo()
     bot.handle({"id": "m3", "from": "62812", "type": "text", "text": "setuju PBG-202612-3"})
     assert wa.sent[-1] == ("62812", "dijawab AI")
+
+
+def test_google_credentials_optional():
+    from whatsapp_bot.config import _load_credentials
+    assert _load_credentials("") is None
+    assert _load_credentials('{"a": 1}') == {"a": 1}
+
+
+def test_google_client_uses_default_credentials(monkeypatch):
+    import types
+    import google.auth
+    from whatsapp_bot.sheets import _google_client, GOOGLE_SCOPES
+    seen = {}
+    monkeypatch.setattr(google.auth, "default", lambda scopes: (seen.setdefault("scopes", scopes), "proj"))
+    fake = types.SimpleNamespace(authorize=lambda c: ("client", c),
+                                 service_account_from_dict=lambda d, scopes: ("sa", d))
+    assert _google_client(fake, None)[0] == "client"
+    assert seen["scopes"] == GOOGLE_SCOPES
+    assert _google_client(fake, {"x": 1}) == ("sa", {"x": 1})
