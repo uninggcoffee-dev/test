@@ -13,6 +13,7 @@ from anthropic import beta_tool
 
 from .config import Settings
 from .harga import cek_harga
+from .laporan import Laporan
 from .prompt import build_system
 from .sheets import PENDING, Sheets, rincian_text
 
@@ -172,7 +173,22 @@ class PurchasingAgent:
             when = datetime.strptime(bulan + "-01", "%Y-%m-%d").date() if bulan else ctx.now.date()
             return json.dumps(sheets.rekap_bulan(p, when), ensure_ascii=False)
 
-        tools = [cari_barang, cari_supplier, catat_permintaan, ajukan_po, status_po, rekap_po]
+        @beta_tool
+        def laporan_bulanan(bulan: str = "") -> str:
+            """Buat/perbarui laporan pembelian bulanan (per proyek, per supplier, per barang) di spreadsheet master,
+            dari semua file PO proyek. Kembalikan ringkasan dan link.
+
+            Args:
+                bulan: Bulan dalam format YYYY-MM (kosong = bulan ini).
+            """
+            try:
+                when = datetime.strptime(bulan + "-01", "%Y-%m-%d") if bulan else ctx.now
+            except ValueError:
+                return "Format bulan harus YYYY-MM, mis. 2026-11."
+            teks, _ = Laporan(s, sheets).buat(when.year, when.month, ctx.now)
+            return teks
+
+        tools = [cari_barang, cari_supplier, catat_permintaan, ajukan_po, status_po, rekap_po, laporan_bulanan]
         desk = self.desk
         if desk is None:
             return tools

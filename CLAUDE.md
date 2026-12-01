@@ -128,6 +128,9 @@ Alur nota → keuangan (Ica) → bukti transfer → supplier ada di `whatsapp_bo
 Bot juga (tanpa AI): mengirim rekap pagi ke Arif, memberi peringatan harga naik > 10% dari Master Barang saat PO diajukan,
 memperbarui harga di tab `Barang` setelah PO disetujui, mencatat rekam jejak supplier di tab `Rekam Supplier`
 (tepat waktu / kurang / rusak), dan menolak nota atau bukti transfer yang sama persis dipakai dua kali.
+Laporan bulanan (per proyek, per supplier baku, per barang) ditulis bot ke tab `Laporan YYYY-MM` di spreadsheet master
+(`whatsapp_bot/laporan.py`), diperbarui tiap pagi; tanggal 1 ringkasan bulan lalu dikirim ke Arif (disetujui Arif
+2026-12-01). Bot hanya membaca file PO; tidak membuat file Drive baru.
 
 ## 9. Gaya komunikasi
 

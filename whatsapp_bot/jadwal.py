@@ -8,6 +8,7 @@
 - Pengingat nota yang belum dibayar ke keuangan.
 Setiap pengingat dikirim paling banyak sekali per hari per PO.
 - Rekap pagi untuk Arif (sekali sehari, putaran pertama sebelum jam 09.00).
+- Laporan bulanan di spreadsheet master diperbarui tiap pagi; tanggal 1 laporan bulan lalu dikirim ke Arif.
 """
 from __future__ import annotations
 
@@ -97,9 +98,25 @@ def rekap_pagi(semua: list[dict], now: datetime) -> str:
 
 
 class Jadwal:
-    def __init__(self, settings, sheets, approvals, store, notify_internal):
+    def __init__(self, settings, sheets, approvals, store, notify_internal, laporan=None):
         self.s, self.sheets, self.approvals, self.store = settings, sheets, approvals, store
         self.notify = notify_internal
+        self.laporan = laporan
+
+    def _laporan_bulanan(self, now: datetime, done: list[str]) -> None:
+        """Tiap pagi: perbarui laporan bulan berjalan. Tanggal 1: laporan final bulan lalu dikirim ke Arif."""
+        if not self.laporan or not self._sekali_sehari("laporan", now):
+            return
+        try:
+            if now.day == 1:
+                th, bl = (now.year - 1, 12) if now.month == 1 else (now.year, now.month - 1)
+                teks, _ = self.laporan.buat(th, bl, now)
+                self.notify(self.s.owner_number, teks)
+                done.append(f"laporan:{th}-{bl:02d}")
+            self.laporan.buat(now.year, now.month, now)
+            done.append(f"laporan:{now:%Y-%m}")
+        except Exception:
+            log.exception("Laporan bulanan gagal")
 
     def _sekali_sehari(self, kunci: str, now: datetime) -> bool:
         k = f"ingat:{kunci}:{now:%Y-%m-%d}"
@@ -117,6 +134,8 @@ class Jadwal:
         if now.hour < 9 and self._sekali_sehari("rekap_pagi", now):
             self.notify(self.s.owner_number, rekap_pagi(semua, now))
             done.append("rekap_pagi")
+        if now.hour < 9:
+            self._laporan_bulanan(now, done)
         # Total yang sudah lolos otomatis hari ini dihitung dari sheet (bukan memori), supaya batas harian
         # tetap berlaku walaupun server dimulai ulang.
         hari_ini = f"{now:%d-%m-%y}"

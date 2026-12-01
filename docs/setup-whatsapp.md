@@ -222,3 +222,15 @@ Pengingat hanya sampai ke orang yang mengirim pesan ke bot dalam 24 jam terakhir
   Arif diberi peringatan. Bukti transfer yang sama persis dengan bukti PO lain ditolak. PO yang sudah dibayar tidak
   bisa ditandai dibayar lagi. Pemeriksaan "sama persis" memakai sidik file, jadi foto ulang dari nota yang sama
   tidak terdeteksi; peringatan total/rekening dari pembacaan nota tetap berlaku.
+
+## Laporan bulanan
+
+Tab `Laporan YYYY-MM` di spreadsheet master berisi belanja per proyek (total, sudah dibayar/selesai, belum dibayar),
+per supplier (nama baku dari tab Supplier), dan per barang (volume, total, harga terendah/tertinggi, supplier).
+Sumbernya semua file PO proyek bulan itu: Rekap Payment untuk total, tab per-PO bernomor (atau tab detail bulanan)
+untuk barang. PO berstatus batal/ditolak tidak dihitung, dan harga borongan (satu harga untuk beberapa barang)
+tidak dipakai sebagai harga satuan.
+
+- Diperbarui otomatis tiap pagi untuk bulan berjalan.
+- Tanggal 1, laporan bulan lalu dibuat final dan ringkasannya dikirim ke Arif.
+- Bisa diminta kapan saja lewat WA, mis. "laporan November 2026".

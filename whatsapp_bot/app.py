@@ -21,6 +21,7 @@ from .config import load_settings, normalize_number
 from .sheets import Sheets
 from .store import Store
 from .jadwal import Jadwal
+from .laporan import Laporan
 from .nota import NotaReader
 from .payments import Payments, parse_condition_button, parse_pay_button, parse_receive_button
 from .supplier import SupplierAgent, SupplierCtx, SupplierDesk
@@ -44,7 +45,8 @@ class Bot:
         self.approvals = Approvals(self.s, self.sheets, self.wa, self.store)
         self.payments = Payments(self.s, self.sheets, self.wa, self.store, self.notify_internal,
                                  reader=NotaReader(self.s) if agent is None else None)
-        self.jadwal = Jadwal(self.s, self.sheets, self.approvals, self.store, self.notify_internal)
+        self.laporan = Laporan(self.s, self.sheets) if agent is None else None
+        self.jadwal = Jadwal(self.s, self.sheets, self.approvals, self.store, self.notify_internal, self.laporan)
         self.agent = agent or PurchasingAgent(self.s, self.sheets, self.approvals.notify, desk=self.desk)
         self.supplier_agent = supplier_agent or (SupplierAgent(self.s, self.desk) if agent is None else None)
         self.locks: dict[str, threading.Lock] = defaultdict(threading.Lock)

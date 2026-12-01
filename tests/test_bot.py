@@ -211,7 +211,8 @@ def test_tools_schema_builds():
     agent = PurchasingAgent(Cfg(), sheets=None, notify_owner=lambda d: "", client=object())
     tools = agent.tools(Context("62812", "Budi", False, datetime(2026, 12, 1)))
     names = [t.to_dict()["name"] for t in tools]
-    assert names == ["cari_barang", "cari_supplier", "catat_permintaan", "ajukan_po", "status_po", "rekap_po"]
+    assert names == ["cari_barang", "cari_supplier", "catat_permintaan", "ajukan_po", "status_po", "rekap_po",
+                     "laporan_bulanan"]
     assert "Rp 5.000.000" in agent.system
 
 
@@ -1020,3 +1021,86 @@ def test_approve_updates_master_prices():
     d["Harga master"] = '[{"kode": "MAT-1", "harga": 80000}]'
     Approvals(S, MasterSheets(d), FakeWA()).decide("PBG-202612-3", True, datetime(2026, 12, 1, 9))
     assert calls == [([{"kode": "MAT-1", "harga": 80000}], "UD Berkah", "2026-12-01")]
+
+
+# ---------------------------------------------------------------- laporan bulanan
+REKAP_CONTOH = [
+    ["No", "Tanggal", "Nama Vendor", "Total P.O", "Sudah Selesai", "Keterangan"],
+    ["1", "18/11/26", "Toko Online", " Rp 60.000 ", "Sudah Selesai"],
+    ["2", "21/11/26", "TB Maju (Budi)", " Rp 2.000.000 ", "Sudah Selesai"],
+    ["3", "23/11/26", "tb maju", " Rp 1.000.000 ", "Sudah dibayar"],
+    ["4", "24/11/26", "UD Jaya", " Rp 500.000 ", "Sedang Proses"],
+    ["5", "25/11/26", "UD Jaya", " Rp 900.000 ", "Dibatalkan"],
+    ["6", "", "", "", ""],
+    ["TOTAL", "", "", " Rp 4.460.000 "],
+]
+BULANAN_CONTOH = [
+    ["NO.", "URAIAN ", "SATUAN", "VOLUME", "KETERANGAN", "HARGA", "TOTAL", "Tanggal"],
+    ["1", "Sepatu Bot", "psg", "1", "Toko Online", " Rp 60.000 ", " Rp 60.000 ", "18-11-26"],
+    ["2", "Balok 5x5", "batang", "50", "TB Maju", " Rp 40.000 ", " Rp 2.000.000 ", "21-11-26"],
+    ["", "Balok 5x7", "batang", "36", "TB Maju"],
+]
+PER_PO_3 = [
+    ["NO.", "URAIAN ", "SATUAN", "VOLUME", "KETERANGAN", "HARGA", "TOTAL"],
+    ["1", "Balok  5x5", "batang", "20", "", " Rp 45.000 ", " Rp 900.000 "],
+    ["2", "Paku 5cm", "kg", "4", "", " Rp 25.000 ", " Rp 100.000 "],
+]
+
+
+def test_parse_file_po_gabung_rekap_dan_detail():
+    from whatsapp_bot.laporan import parse_file_po
+    pos = parse_file_po(REKAP_CONTOH, {"November 2026": BULANAN_CONTOH, "3": PER_PO_3})
+    assert [p.no for p in pos] == [1, 2, 3, 4, 5]
+    assert pos[1].vendor == "TB Maju (Budi)" and pos[1].total == 2_000_000
+    assert [i["uraian"] for i in pos[1].items] == ["Balok 5x5", "Balok 5x7"]
+    assert pos[1].items[1]["harga"] is None and pos[1].items[1]["volume"] == 36
+    assert [i["uraian"] for i in pos[2].items] == ["Balok  5x5", "Paku 5cm"]  # dari tab per-PO
+    assert pos[3].items == []
+
+
+def test_susun_laporan_per_proyek_supplier_barang():
+    from whatsapp_bot.laporan import alias_supplier, baris_laporan, parse_file_po, ringkasan, susun
+    pos = parse_file_po(REKAP_CONTOH, {"November 2026": BULANAN_CONTOH, "3": PER_PO_3})
+    alias = alias_supplier([{"Nama Supplier": "TB Maju", "Nama lain di file PO": "tb maju; TB Maju Jaya"}])
+    h = susun({"POLMAN": pos}, alias)
+    assert h["proyek"] == [{"Proyek": "POLMAN", "Jumlah PO": 4, "Total": 3_560_000,
+                            "Sudah dibayar/selesai": 3_060_000, "Belum dibayar": 500_000}]  # PO batal tidak dihitung
+    assert [(x["Supplier"], x["Jumlah PO"], x["Total"]) for x in h["supplier"]] == [
+        ("TB Maju", 2, 3_000_000), ("UD Jaya", 1, 500_000), ("Toko Online", 1, 60_000)]
+    balok = next(b for b in h["barang"] if b["Barang"] == "Balok 5x5")
+    assert (balok["Volume"], balok["Total"], balok["Harga terendah"], balok["Harga tertinggi"], balok["Jumlah PO"]) == \
+        (70, 2_900_000, 40_000, 45_000, 2)
+    teks = ringkasan(h, "November 2026")
+    assert "Rp 3.560.000" in teks and "TB Maju Rp 3.000.000" in teks
+    rows = baris_laporan(h, "Laporan", ["catatan"])
+    assert ["PER PROYEK"] in rows and ["PER SUPPLIER"] in rows
+
+
+def test_jadwal_laporan_tanggal_1_dikirim_ke_arif(tmp_path):
+    class FakeLap:
+        def __init__(self):
+            self.calls = []
+
+        def buat(self, th, bl, now):
+            self.calls.append((th, bl))
+            return f"Laporan {th}-{bl}", "link"
+
+    sheets, sent, lap = JSheets([]), [], FakeLap()
+    j = Jadwal(JCfg(), sheets, JApprovals(sheets), Store(str(tmp_path / "l.db")), lambda to, t: sent.append((to, t)), lap)
+    done = j.tick(datetime(2027, 1, 1, 7, 0))
+    assert lap.calls == [(2026, 12), (2027, 1)] and "laporan:2026-12" in done
+    assert ("62811", "Laporan 2026-12") in sent
+    j.tick(datetime(2027, 1, 1, 7, 15))
+    assert len(lap.calls) == 2  # sekali sehari
+    j.tick(datetime(2027, 1, 2, 7, 0))
+    assert lap.calls[-1] == (2027, 1) and len([t for _, t in sent if t.startswith("Laporan")]) == 1
+
+
+def test_harga_borongan_tidak_dianggap_harga_satuan():
+    from whatsapp_bot.laporan import parse_file_po
+    rekap = [["No", "Tanggal", "Nama Vendor", "Total P.O", "Status"], ["1", "1/11/26", "TB A", " Rp 2.000.000 ", ""]]
+    detail = [["NO.", "URAIAN", "SATUAN", "VOLUME", "KETERANGAN", "HARGA", "TOTAL"],
+              ["1", "Balok 5x5", "batang", "50", "", " Rp 2.000.000 ", " Rp 2.000.000 "],
+              ["", "Balok 5x7", "batang", "36"]]
+    items = parse_file_po(rekap, {"November 2026": detail})[0].items
+    assert items[0]["harga"] is None and items[0]["total"] == 2_000_000
