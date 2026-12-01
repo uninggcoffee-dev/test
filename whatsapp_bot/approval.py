@@ -98,7 +98,7 @@ class Approvals:
             if d.get("Notif terkirim") != "ya":
                 self.notify(d)
 
-    def decide(self, draf_id: str, approve: bool, now: datetime) -> str:
+    def decide(self, draf_id: str, approve: bool, now: datetime, oleh: str = "Arif") -> str:
         d = self.sheets.ambil_draf(draf_id)
         if not d:
             return f"PO {draf_id} tidak ditemukan."
@@ -107,8 +107,8 @@ class Approvals:
         stamp = now.strftime("%d-%m-%y %H:%M")
         no = int(float(d["No PO"]))
         if approve:
-            self.sheets.update_status_po(d["File ID"], no, "Sedang Proses", f"Disetujui Arif {stamp}")
-            self.sheets.ubah_draf(draf_id, Status="Disetujui", Diputuskan=stamp)
+            self.sheets.update_status_po(d["File ID"], no, "Sedang Proses", f"Disetujui {oleh} {stamp}")
+            self.sheets.ubah_draf(draf_id, Status="Disetujui", Diputuskan=f"{stamp} {oleh}")
             pesan = d.get("Draf pesan supplier") or ""
             if self._kirim_ke_supplier(d["Vendor"], pesan):
                 reply = (f"✅ PO {draf_id} disetujui, status di file PO jadi *Sedang Proses*, dan pesanan sudah "
@@ -120,7 +120,7 @@ class Approvals:
                          f"Silakan kirim pesan ini ke {d['Vendor']}:\n\n{pesan}")
                 reply += f"\n\nKetuk untuk membuka chat supplier dengan pesan siap kirim:\n{link}" if link else \
                     "\n\n(Kontak WA supplier belum ada di spreadsheet master, jadi salin pesannya manual.)"
-            peminta_msg = f"PO {draf_id} untuk {d['Vendor']} sudah disetujui Arif dan sedang dipesan."
+            peminta_msg = f"PO {draf_id} untuk {d['Vendor']} sudah disetujui{'' if oleh == 'Arif' else ' (' + oleh + ')'} dan sedang dipesan."
         else:
             self.sheets.update_status_po(d["File ID"], no, "Dibatalkan", f"Ditolak Arif {stamp}")
             self.sheets.ubah_draf(draf_id, Status="Ditolak", Diputuskan=stamp)

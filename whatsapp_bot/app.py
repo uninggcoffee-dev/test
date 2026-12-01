@@ -9,6 +9,7 @@ import re
 import logging
 import threading
 from collections import defaultdict
+from contextlib import asynccontextmanager
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -19,7 +20,9 @@ from .approval import Approvals, parse_decision
 from .config import load_settings, normalize_number
 from .sheets import Sheets
 from .store import Store
-from .payments import Payments, parse_pay_button, parse_receive_button
+from .jadwal import Jadwal
+from .nota import NotaReader
+from .payments import Payments, parse_condition_button, parse_pay_button, parse_receive_button
 from .supplier import SupplierAgent, SupplierCtx, SupplierDesk
 from .wa import WhatsApp, extract_messages, verify_signature
 
@@ -39,7 +42,9 @@ class Bot:
         self._env_suppliers = dict(getattr(self.s, "suppliers", {}) or {})
         self.desk = SupplierDesk(self.s, self.sheets, self.wa, self.store, self.notify_internal)
         self.approvals = Approvals(self.s, self.sheets, self.wa, self.store)
-        self.payments = Payments(self.s, self.sheets, self.wa, self.store, self.notify_internal)
+        self.payments = Payments(self.s, self.sheets, self.wa, self.store, self.notify_internal,
+                                 reader=NotaReader(self.s) if agent is None else None)
+        self.jadwal = Jadwal(self.s, self.sheets, self.approvals, self.store, self.notify_internal)
         self.agent = agent or PurchasingAgent(self.s, self.sheets, self.approvals.notify, desk=self.desk)
         self.supplier_agent = supplier_agent or (SupplierAgent(self.s, self.desk) if agent is None else None)
         self.locks: dict[str, threading.Lock] = defaultdict(threading.Lock)
@@ -102,11 +107,25 @@ class Bot:
         is_receiver = sender in getattr(self.s, "receivers", {})
         if is_owner or is_receiver:
             text = msg.get("text", "")
+            cond = parse_condition_button(msg.get("button_id"))
+            if cond:
+                self.wa.send_text(sender, self.payments.tandai_diterima(sender, cond[1].upper(), now, cond[0]))
+                return
             rid = parse_receive_button(msg.get("button_id"))
             m = re.match(r"^\s*terima\s+([A-Za-z0-9]+-\d{6}-\d+)\s*$", text, re.I)
-            if rid or m:
-                self.wa.send_text(sender, self.payments.tandai_diterima(sender, (rid or m.group(1)).upper(), now))
+            if m and is_owner:  # Arif: langsung tandai diterima sesuai (juga untuk menyelesaikan masalah)
+                self.wa.send_text(sender, self.payments.tandai_diterima(sender, m.group(1).upper(), now))
                 return
+            if rid or m:
+                reply = self.payments.tanya_kondisi(sender, (rid or m.group(1)).upper())
+                if reply:
+                    self.wa.send_text(sender, reply)
+                return
+            if is_receiver and not msg.get("media") and not msg.get("button_id"):
+                reply = self.payments.catatan_masalah(sender, text, now)
+                if reply:
+                    self.wa.send_text(sender, reply)
+                    return
             if is_receiver and (msg.get("media") or re.match(
                     r"^\s*(terima|diterima|barang (sudah )?(datang|sampai|masuk|diterima))\b", text, re.I)):
                 reply = self.payments.minta_pilih_terima(sender)
@@ -166,7 +185,17 @@ class Bot:
             self.store.add(sender, "assistant", answer)
 
 
-app = FastAPI(title="Agent Purchasing WhatsApp")
+_stop = threading.Event()
+
+
+@asynccontextmanager
+async def _lifespan(_app):
+    threading.Thread(target=_loop_jadwal, args=(_stop,), daemon=True, name="jadwal").start()
+    yield
+    _stop.set()
+
+
+app = FastAPI(title="Agent Purchasing WhatsApp", lifespan=_lifespan)
 _bot: Bot | None = None
 
 
@@ -175,6 +204,16 @@ def bot() -> Bot:
     if _bot is None:
         _bot = Bot()
     return _bot
+
+
+def _loop_jadwal(stop: threading.Event, interval: int = 900) -> None:
+    """Jalankan pengingat & persetujuan otomatis tiap 15 menit."""
+    while not stop.wait(interval):
+        try:
+            b = bot()
+            b.jadwal.tick(datetime.now(b.tz).replace(tzinfo=None))
+        except Exception:
+            log.exception("Jadwal gagal")
 
 
 @app.get("/")

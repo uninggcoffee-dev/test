@@ -92,7 +92,7 @@ class PurchasingAgent:
 
         @beta_tool
         def ajukan_po(proyek: str, vendor: str, items: list[Item], pembanding: str, pesan_supplier: str,
-                      id_permintaan: str = "", ongkir: float = 0) -> str:
+                      id_permintaan: str = "", ongkir: float = 0, janji_kirim: str = "") -> str:
             """Tulis PO ke file PO bulanan proyek (status Menunggu Persetujuan) dan kirim permintaan persetujuan ke Arif.
             Pakai hanya setelah supplier dan harga jelas. Tool ini TIDAK menghubungi supplier.
 
@@ -104,6 +104,7 @@ class PurchasingAgent:
                 pesan_supplier: Pesan pesanan WhatsApp yang sopan untuk supplier (barang, jumlah, harga sepakat, alamat kirim, tanggal, cara bayar). Pesan ini baru dikirim ke supplier SETELAH Arif menekan Setuju.
                 id_permintaan: ID permintaan terkait (opsional).
                 ongkir: Ongkos kirim dalam Rupiah (opsional).
+                janji_kirim: Tanggal supplier berjanji barang sampai (YYYY-MM-DD), kalau sudah disepakati. Dipakai untuk pengingat barang telat.
             """
             p = s.project(proyek)
             if not p:
@@ -131,6 +132,7 @@ class PurchasingAgent:
                 "Total": res["total"], "Rincian": rincian_text(clean), "Pembanding": pembanding,
                 "Peminta": ctx.sender_name, "Nomor peminta": ctx.sender, "Status": PENDING,
                 "Draf pesan supplier": pesan_supplier, "Notif terkirim": "", "Diputuskan": "",
+                "Janji kirim": janji_kirim,
             }
             sheets.tambah_draf(draf)
             info = self.notify_owner(draf)

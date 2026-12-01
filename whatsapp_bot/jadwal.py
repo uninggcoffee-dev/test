@@ -1,0 +1,118 @@
+"""Pekerjaan berkala (tiap 15 menit, hanya jam 07.00-20.00 WIB), tanpa AI:
+
+- Pengingat PO yang belum disetujui Arif.
+- PO kecil lolos otomatis bila Arif tidak menjawab (keputusan Arif 2026-12-01: maks Rp 2 juta, setelah 4 jam,
+  total maks Rp 5 juta per hari). Arif selalu dikabari.
+- Pengingat barang belum datang 1 hari setelah janji kirim (ke Arif, peminta, penerima barang).
+- Pengingat nota yang belum dibayar ke keuangan.
+Setiap pengingat dikirim paling banyak sekali per hari per PO.
+"""
+from __future__ import annotations
+
+import logging
+from datetime import date, datetime, timedelta
+
+from .payments import APPROVED, diterima_ok
+from .sheets import PENDING
+
+log = logging.getLogger(__name__)
+
+JAM_KERJA = range(7, 20)
+
+
+def _rp(n) -> str:
+    try:
+        return "Rp " + f"{round(float(n)):,}".replace(",", ".")
+    except (TypeError, ValueError):
+        return str(n or "-")
+
+
+def _angka(v) -> float:
+    try:
+        return float(v or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _waktu(text: str) -> datetime | None:
+    for fmt in ("%Y-%m-%d %H:%M", "%Y-%m-%d", "%d-%m-%y %H:%M"):
+        try:
+            return datetime.strptime((text or "").strip()[:16], fmt)
+        except ValueError:
+            continue
+    return None
+
+
+def _tanggal(text: str) -> date | None:
+    w = _waktu(text)
+    return w.date() if w else None
+
+
+class Jadwal:
+    def __init__(self, settings, sheets, approvals, store, notify_internal):
+        self.s, self.sheets, self.approvals, self.store = settings, sheets, approvals, store
+        self.notify = notify_internal
+
+    def _sekali_sehari(self, kunci: str, now: datetime) -> bool:
+        k = f"ingat:{kunci}:{now:%Y-%m-%d}"
+        if self.store.get(k, max_age=2 * 86400):
+            return False
+        self.store.put(k, "1")
+        return True
+
+    def tick(self, now: datetime) -> list[str]:
+        """Jalankan satu putaran. Kembalikan daftar tindakan (untuk log/tes)."""
+        if now.hour not in JAM_KERJA:
+            return []
+        done: list[str] = []
+        semua = self.sheets.daftar_draf(None)
+        # Total yang sudah lolos otomatis hari ini dihitung dari sheet (bukan memori), supaya batas harian
+        # tetap berlaku walaupun server dimulai ulang.
+        hari_ini = f"{now:%d-%m-%y}"
+        auto_total = sum(_angka(d.get("Total")) for d in semua
+                         if "otomatis" in (d.get("Diputuskan") or "") and (d.get("Diputuskan") or "").startswith(hari_ini))
+        for d in semua:
+            total = _angka(d.get("Total"))
+            dibuat = _waktu(d.get("Dibuat", ""))
+            # 1. PO menunggu persetujuan
+            if d["Status"] == PENDING and dibuat:
+                umur = (now - dibuat).total_seconds() / 3600
+                if (0 < total <= self.s.auto_approve_max and umur >= self.s.auto_approve_hours
+                        and auto_total + total <= self.s.auto_approve_daily):
+                    oleh = f"otomatis (Arif tidak menjawab {self.s.auto_approve_hours:g} jam)"
+                    hasil = self.approvals.decide(d["ID"], True, now, oleh=oleh)
+                    auto_total += total
+                    self.notify(self.s.owner_number, f"🤖 PO {d['ID']} ({d['Vendor']}, {_rp(total)}) disetujui "
+                                f"OTOMATIS karena belum dijawab {self.s.auto_approve_hours:g} jam.\n\n{hasil}")
+                    done.append(f"auto:{d['ID']}")
+                elif umur >= self.s.remind_approval_hours and self._sekali_sehari(f"setuju:{d['ID']}", now):
+                    self.notify(self.s.owner_number, f"⏰ PO {d['ID']} ({d['Vendor']}, {_rp(total)}) menunggu "
+                                f"persetujuan Bapak sejak {umur:.0f} jam. Balas: setuju {d['ID']} / tolak {d['ID']}")
+                    done.append(f"ingat_setuju:{d['ID']}")
+            if d["Status"] != APPROVED:
+                continue
+            # 2. barang belum datang
+            janji = _tanggal(d.get("Janji kirim", ""))
+            if janji and not diterima_ok(d) and now.date() > janji + timedelta(days=1) \
+                    and self._sekali_sehari(f"telat:{d['ID']}", now):
+                pesan = (f"⏰ Barang PO {d['ID']} dari {d['Vendor']} dijanjikan {janji:%d-%m-%Y} tapi belum dicatat "
+                         "diterima. Mohon dicek ke supplier.")
+                for to in {self.s.owner_number, d.get("Nomor peminta") or self.s.owner_number, *self.s.receivers}:
+                    if to in self.s.allowed_numbers:
+                        self.notify(to, pesan)
+                done.append(f"telat:{d['ID']}")
+            # 3. nota belum dibayar
+            if d.get("Nota") and not d.get("Dibayar"):
+                try:
+                    import json
+                    waktu_nota = _waktu(json.loads(d["Nota"]).get("waktu", ""))
+                except (TypeError, ValueError):
+                    waktu_nota = None
+                if waktu_nota and (now - waktu_nota).days >= self.s.remind_nota_days \
+                        and self._sekali_sehari(f"nota:{d['ID']}", now):
+                    hari = (now - waktu_nota).days
+                    for to in list(self.s.finance) or [self.s.owner_number]:
+                        self.notify(to, f"⏰ Nota PO {d['ID']} dari {d['Vendor']} ({_rp(total)}) belum dibayar "
+                                    f"sejak {hari} hari. Setelah dibayar, kirim bukti transfer ke bot.")
+                    done.append(f"nota:{d['ID']}")
+        return done

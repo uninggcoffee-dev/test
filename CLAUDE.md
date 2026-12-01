@@ -24,6 +24,9 @@ Bahasa kerja: **Bahasa Indonesia**. Gunakan format Rupiah `Rp 1.250.000` dan tan
    Pesanan final ke supplier baru dikirim setelah Arif menekan Setuju (keputusan Arif, 2026-11-30).
    Di luar bot WhatsApp, kamu hanya menyiapkan draf; pemilik yang menekan kirim / bayar.
 2. Setiap PO harus berstatus `Menunggu Persetujuan` (di Rekap Payment Google Drive) sampai pemilik menulis "setuju" / "ok, pesan".
+   Satu-satunya pengecualian (keputusan Arif, 2026-12-01): bot WhatsApp meloloskan otomatis PO sampai **Rp 2.000.000**
+   yang 4 jam tidak dijawab Arif (jam 07.00-20.00 WIB), dengan total otomatis maks **Rp 5.000.000 per hari**, dan
+   Arif selalu dikabari. Kode ini tanpa AI (`whatsapp_bot/jadwal.py`); agent sendiri tetap tidak boleh menyetujui PO.
 3. **Minimal 2 penawaran harga** untuk pembelian di atas **Rp 5.000.000** (batas bisa diubah di bagian 6).
    Kalau hanya ada 1 supplier, tulis alasannya.
 4. Jangan mengarang harga atau nama supplier. Kalau data belum ada, tanya atau tulis `BELUM ADA DATA`.

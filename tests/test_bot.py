@@ -647,6 +647,9 @@ def test_nota_flow_end_to_end(tmp_path):
     bot.handle({"id": "d3", "from": "62855", "type": "image", "text": "", "media": img})
     assert wa.sent[-1][2] == [("terima:PBG-202612-3", "PBG-202612-3")]
     bot.handle({"id": "d4", "from": "62855", "type": "interactive", "text": "x", "button_id": "terima:PBG-202612-3"})
+    assert [b[1] for b in wa.sent[-1][2]] == ["Sesuai", "Kurang", "Rusak"] and "Paku" in wa.sent[-1][1]
+    bot.handle({"id": "d5", "from": "62855", "type": "interactive", "text": "Sesuai",
+                "button_id": "trm_ok:PBG-202612-3"})
     assert sh.status_calls[-1] == ("file", 3, "Sudah Selesai") and sh.draf["Status"] == "Selesai"
     # tidak bisa dibayar dua kali
     bot.handle({"id": "e", "from": "62899", "type": "text", "text": "bayar PBG-202612-3"})
@@ -677,3 +680,154 @@ def test_receive_before_payment(tmp_path):
     img = {"id": "m-in", "kind": "image", "mime": "image/jpeg", "filename": ""}
     out = pay.bukti_dari_finance("62899", {"text": "PBG-202612-3", "media": img}, now)
     assert "Sudah Selesai" in out and sh.status_calls[-1][2] == "Sudah Selesai" and sh.draf["Status"] == "Selesai"
+
+
+def test_receive_problem_blocks_completion(tmp_path):
+    from whatsapp_bot.app import Bot
+
+    class NoAI:
+        def reply(self, *a, **k):
+            raise AssertionError("tidak lewat AI")
+
+    sh, wa = PenawaranSheets(_approved()), PayWA()
+    bot = Bot(settings=PayCfg(), sheets=sh, wa=wa, agent=NoAI(), store=Store(str(tmp_path / "k.db")),
+              supplier_agent=NoAI())
+    bot.handle({"id": "1", "from": "62855", "type": "interactive", "text": "Rusak", "button_id": "trm_rusak:PBG-202612-3"})
+    assert sh.draf["Diterima"].startswith("MASALAH rusak") and sh.draf["Status"] == "Disetujui"
+    assert any(m[0] == "62899" and "tahan pembayaran" in m[1] for m in wa.sent if len(m) == 2)
+    bot.handle({"id": "2", "from": "62855", "type": "text", "text": "2 kg paku berkarat"})
+    assert wa.sent[-1] == ("62855", "Terima kasih, keterangan sudah diteruskan ke Arif.")
+    assert any(m[0] == "62811" and "berkarat" in m[1] for m in wa.sent if len(m) == 2)
+    # pembayaran tidak menyelesaikan PO selama masih bermasalah
+    img = {"id": "m-in", "kind": "image", "mime": "image/jpeg", "filename": ""}
+    bot.handle({"id": "3", "from": "62899", "type": "image", "text": "PBG-202612-3", "media": img})
+    assert sh.status_calls[-1][2] == "Sudah dibayar" and sh.draf["Status"] == "Disetujui"
+    # Arif menyelesaikan masalah
+    bot.handle({"id": "4", "from": "62811", "type": "text", "text": "terima PBG-202612-3"})
+    assert sh.status_calls[-1][2] == "Sudah Selesai" and sh.draf["Status"] == "Selesai"
+
+
+def test_cek_nota_total_and_rekening():
+    from whatsapp_bot.nota import cek_nota, fingerprint
+    fp, last4 = fingerprint("123-456-7890")
+    assert last4 == "7890" and len(fp) == 12
+    ok = {"total": 160000, "rek_fp": fp, "rek_last4": last4, "rekening_bank": "BRI"}
+    assert cek_nota("160000", ok, [{"rek_fp": fp, "rek_last4": last4}]) == []
+    beda = cek_nota("160000", {**ok, "total": 175000}, [])
+    assert "TOTAL BEDA" in beda[0] and "Rp 15.000" in beda[0]
+    fp2, l2 = fingerprint("9999888877")
+    rek = cek_nota("160000", {**ok, "rek_fp": fp2, "rek_last4": l2}, [{"rek_fp": fp, "rek_last4": last4}])
+    assert "REKENING BERUBAH" in rek[0] and "8877" in rek[0]
+    assert "tidak terbaca" in cek_nota("160000", None, [])[0]
+
+
+def test_nota_warning_reaches_finance(tmp_path):
+    from whatsapp_bot.payments import Payments
+
+    class Reader:
+        def read(self, data, mime):
+            return {"total": 200000, "rek_fp": "", "rek_last4": "", "rekening_bank": None}
+
+    sh, wa, st = PenawaranSheets(_approved()), PayWA(), Store(str(tmp_path / "n.db"))
+    pay = Payments(PayCfg(), sh, wa, st, lambda to, t: None, reader=Reader())
+    img = {"id": "m-in", "kind": "image", "mime": "image/jpeg", "filename": ""}
+    pay.nota_dari_supplier("62877", "UD Berkah", {"text": "", "media": img}, datetime(2026, 12, 2, 9))
+    assert "TOTAL BEDA" in wa.media[0][3] and '"total": 200000' in sh.draf["Nota"]
+
+
+# ---------- Jadwal: pengingat & persetujuan otomatis ----------
+from whatsapp_bot.jadwal import Jadwal
+
+
+class JCfg:
+    owner_number = "62811"
+    auto_approve_max = 2_000_000
+    auto_approve_hours = 4
+    auto_approve_daily = 5_000_000
+    remind_approval_hours = 2
+    remind_nota_days = 3
+    finance = {"62838": "Ica"}
+    receivers = {"62896": "Alvin"}
+    allowed_numbers = {"62811", "62838", "62896", "62812"}
+
+
+class JSheets:
+    def __init__(self, rows):
+        self.rows = rows
+
+    def daftar_draf(self, status=None):
+        return [r for r in self.rows if status is None or r["Status"] == status]
+
+
+class JApprovals:
+    def __init__(self, sheets):
+        self.sheets, self.calls = sheets, []
+
+    def decide(self, draf_id, approve, now, oleh="Arif"):
+        self.calls.append((draf_id, oleh))
+        for r in self.sheets.rows:
+            if r["ID"] == draf_id:
+                r["Status"], r["Diputuskan"] = "Disetujui", f"{now:%d-%m-%y %H:%M} {oleh}"
+        return "ok"
+
+
+def _jadwal(tmp_path, rows):
+    sheets = JSheets(rows)
+    sent = []
+    appr = JApprovals(sheets)
+    j = Jadwal(JCfg(), sheets, appr, Store(str(tmp_path / "j.db")), lambda to, t: sent.append((to, t)))
+    return j, appr, sent
+
+
+def _po(i, total, dibuat="2026-12-01 08:00", status=PENDING, **kw):
+    return {"ID": i, "Vendor": "Toko A", "Total": str(total), "Status": status, "Dibuat": dibuat,
+            "Nomor peminta": "62812", **kw}
+
+
+def test_jadwal_auto_approve_kecil_dengan_batas_harian(tmp_path):
+    rows = [_po("D1", 2_000_000), _po("D2", 2_000_000), _po("D3", 2_000_000), _po("D4", 2_500_000)]
+    j, appr, sent = _jadwal(tmp_path, rows)
+    done = j.tick(datetime(2026, 12, 1, 12, 15))
+    assert [c[0] for c in appr.calls] == ["D1", "D2"]  # D3 melewati batas Rp 5 juta/hari
+    assert "otomatis" in appr.calls[0][1]
+    assert "ingat_setuju:D3" in done and "ingat_setuju:D4" in done  # D4 di atas Rp 2 juta: hanya diingatkan
+    assert all(to == "62811" for to, _ in sent)
+    # putaran berikut di hari yang sama: tidak ada auto lagi, pengingat tidak diulang
+    assert j.tick(datetime(2026, 12, 1, 12, 30)) == []
+    # batas harian dihitung dari sheet: server baru (memori kosong) tetap tidak meloloskan D3
+    (tmp_path / "baru").mkdir()
+    j2, appr2, _ = _jadwal(tmp_path / "baru", rows)
+    j2.tick(datetime(2026, 12, 1, 13, 0))
+    assert appr2.calls == []
+
+
+def test_jadwal_belum_4_jam_hanya_diingatkan(tmp_path):
+    j, appr, sent = _jadwal(tmp_path, [_po("D1", 500_000)])
+    assert j.tick(datetime(2026, 12, 1, 9, 0)) == []  # baru 1 jam
+    assert j.tick(datetime(2026, 12, 1, 10, 30)) == ["ingat_setuju:D1"]
+    assert appr.calls == []
+
+
+def test_jadwal_diam_di_luar_jam_kerja(tmp_path):
+    j, appr, sent = _jadwal(tmp_path, [_po("D1", 500_000, dibuat="2026-11-30 08:00")])
+    assert j.tick(datetime(2026, 12, 1, 21, 0)) == []
+    assert j.tick(datetime(2026, 12, 1, 5, 0)) == []
+    assert appr.calls == [] and sent == []
+
+
+def test_jadwal_barang_telat_dan_nota_belum_dibayar(tmp_path):
+    import json as _json
+    rows = [
+        _po("D1", 3_000_000, status="Disetujui", **{"Janji kirim": "2026-11-28"}),
+        _po("D2", 3_000_000, status="Disetujui", **{"Janji kirim": "2026-11-28", "Diterima": "01-12-26 sesuai"}),
+        _po("D3", 3_000_000, status="Disetujui", Nota=_json.dumps({"waktu": "2026-11-27 10:00"})),
+        _po("D4", 3_000_000, status="Disetujui", Nota=_json.dumps({"waktu": "2026-11-30 10:00"})),
+    ]
+    j, appr, sent = _jadwal(tmp_path, rows)
+    done = j.tick(datetime(2026, 12, 1, 9, 0))
+    assert sorted(done) == ["nota:D3", "telat:D1"]
+    telat = {to for to, t in sent if "D1" in t}
+    assert telat == {"62811", "62812", "62896"}
+    assert [to for to, t in sent if "Nota PO D3" in t] == ["62838"]
+    assert j.tick(datetime(2026, 12, 1, 15, 0)) == []  # sekali sehari
+    assert sorted(j.tick(datetime(2026, 12, 2, 9, 0))) == ["nota:D3", "telat:D1"]
