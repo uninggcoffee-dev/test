@@ -7,11 +7,12 @@
   pada tanggal janji, kecuali ada jam khusus kirim malam/lembur (keputusan Arif 2026-12-01).
 - Pengingat nota yang belum dibayar ke keuangan.
 Setiap pengingat dikirim paling banyak sekali per hari per PO.
+- Rekap pagi untuk Arif (sekali sehari, putaran pertama sebelum jam 09.00).
 """
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from .kirim import batas_kirim
 from .payments import APPROVED, diterima_ok
@@ -45,6 +46,56 @@ def _waktu(text: str) -> datetime | None:
     return None
 
 
+def _diputuskan(d: dict) -> datetime | None:
+    try:
+        return datetime.strptime((d.get("Diputuskan") or "")[:14], "%d-%m-%y %H:%M")
+    except ValueError:
+        return None
+
+
+def rekap_pagi(semua: list[dict], now: datetime) -> str:
+    """Ringkasan pagi untuk Arif dari tab Draf PO (PO yang lewat bot)."""
+    def daftar(rows, fmt, maks=5):
+        out = [fmt(d) for d in rows[:maks]]
+        if len(rows) > maks:
+            out.append(f"  ...dan {len(rows) - maks} lagi")
+        return "\n".join(out)
+
+    menunggu = [d for d in semua if d["Status"] == PENDING]
+    aktif = [d for d in semua if d["Status"] == APPROVED]
+    belum_terima = [d for d in aktif if not diterima_ok(d) and batas_kirim(d.get("Janji kirim"))]
+    hari_ini = [d for d in belum_terima if batas_kirim(d["Janji kirim"]).date() == now.date()]
+    telat = [d for d in belum_terima if batas_kirim(d["Janji kirim"]) < now]
+    nota = [d for d in aktif if d.get("Nota") and not d.get("Dibayar")]
+    senin = (now - timedelta(days=now.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
+    per_proyek: dict[str, float] = {}
+    for d in semua:
+        w = _diputuskan(d)
+        if d["Status"] in (APPROVED, "Selesai") and w and w >= senin:
+            per_proyek[d.get("Proyek") or "-"] = per_proyek.get(d.get("Proyek") or "-", 0) + _angka(d.get("Total"))
+
+    bagian = [f"☀️ *Rekap pagi {now:%d-%m-%Y}*"]
+    if menunggu:
+        bagian.append(f"*Menunggu persetujuan Bapak: {len(menunggu)} PO* "
+                      f"({_rp(sum(_angka(d.get('Total')) for d in menunggu))})\n"
+                      + daftar(menunggu, lambda d: f"- {d['ID']}: {d['Vendor']}, {_rp(d.get('Total'))}"))
+    if hari_ini:
+        bagian.append("*Barang dijadwalkan datang hari ini:*\n" + daftar(
+            hari_ini, lambda d: f"- {d['ID']}: {d['Vendor']} (sebelum {batas_kirim(d['Janji kirim']):%H.%M})"))
+    if telat:
+        bagian.append("*Barang telat, belum diterima:*\n" + daftar(
+            telat, lambda d: f"- {d['ID']}: {d['Vendor']} (janji {batas_kirim(d['Janji kirim']):%d-%m %H.%M})"))
+    if nota:
+        bagian.append(f"*Nota belum dibayar: {len(nota)}* ({_rp(sum(_angka(d.get('Total')) for d in nota))})\n"
+                      + daftar(nota, lambda d: f"- {d['ID']}: {d['Vendor']}, {_rp(d.get('Total'))}"))
+    if per_proyek:
+        bagian.append("*Belanja disetujui minggu ini:*\n" + "\n".join(
+            f"- {p}: {_rp(v)}" for p, v in sorted(per_proyek.items())))
+    if len(bagian) == 1:
+        bagian.append("Tidak ada PO yang menunggu, barang telat, atau nota yang belum dibayar.")
+    return "\n\n".join(bagian)
+
+
 class Jadwal:
     def __init__(self, settings, sheets, approvals, store, notify_internal):
         self.s, self.sheets, self.approvals, self.store = settings, sheets, approvals, store
@@ -63,6 +114,9 @@ class Jadwal:
             return []
         done: list[str] = []
         semua = self.sheets.daftar_draf(None)
+        if now.hour < 9 and self._sekali_sehari("rekap_pagi", now):
+            self.notify(self.s.owner_number, rekap_pagi(semua, now))
+            done.append("rekap_pagi")
         # Total yang sudah lolos otomatis hari ini dihitung dari sheet (bukan memori), supaya batas harian
         # tetap berlaku walaupun server dimulai ulang.
         hari_ini = f"{now:%d-%m-%y}"

@@ -12,6 +12,7 @@ import anthropic
 from anthropic import beta_tool
 
 from .config import Settings
+from .harga import cek_harga
 from .prompt import build_system
 from .sheets import PENDING, Sheets, rincian_text
 
@@ -120,6 +121,11 @@ class PurchasingAgent:
             if total > s.batas_penawaran and len((pembanding or "").strip()) < 10:
                 return (f"Total {_rp(total)} di atas {_rp(s.batas_penawaran)}: isi pembanding harga dari minimal "
                         "2 supplier, atau alasan kenapa hanya ada satu supplier.")
+            try:
+                naik, cocok = cek_harga(clean, sheets.barang_master())
+            except Exception:
+                log.warning("Cek harga master gagal", exc_info=True)
+                naik, cocok = [], []
             ket = f"Diajukan agent untuk {ctx.sender_name}" + (f" ({id_permintaan})" if id_permintaan else "")
             try:
                 res = sheets.tulis_po(p, ctx.now, vendor, clean, ket)
@@ -132,12 +138,13 @@ class PurchasingAgent:
                 "Total": res["total"], "Rincian": rincian_text(clean), "Pembanding": pembanding,
                 "Peminta": ctx.sender_name, "Nomor peminta": ctx.sender, "Status": PENDING,
                 "Draf pesan supplier": pesan_supplier, "Notif terkirim": "", "Diputuskan": "",
-                "Janji kirim": janji_kirim,
+                "Janji kirim": janji_kirim, "Peringatan harga": "\n".join(naik),
+                "Harga master": json.dumps(cocok, ensure_ascii=False) if cocok else "",
             }
             sheets.tambah_draf(draf)
             info = self.notify_owner(draf)
             return (f"PO no {res['no']} ditulis di {res['file']} ({res['detail']}) dengan status {PENDING}. "
-                    f"ID persetujuan {draf_id}. {info}")
+                    f"ID persetujuan {draf_id}. {info}" + ("\n" + "\n".join(naik) if naik else ""))
 
         @beta_tool
         def status_po(proyek: str = "") -> str:

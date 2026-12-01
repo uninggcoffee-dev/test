@@ -207,3 +207,18 @@ Tiap 15 menit, jam 07.00-20.00 WIB, bot (tanpa AI) memeriksa tab Draf PO:
 - Nota belum dibayar 3 hari: keuangan diingatkan.
 
 Pengingat hanya sampai ke orang yang mengirim pesan ke bot dalam 24 jam terakhir (aturan WhatsApp).
+
+## Rekap pagi, cek harga, rekam jejak supplier, dan cegah bayar dobel
+
+- **Rekap pagi** (putaran pertama setelah jam 07.00): PO menunggu persetujuan, barang dijadwalkan datang hari itu,
+  barang telat, nota belum dibayar, dan belanja yang disetujui minggu ini per proyek. Hanya PO yang lewat bot.
+- **Cek harga**: saat PO diajukan, tiap barang dicocokkan ke tab `Barang` di master (semua kata nama barang ada di
+  uraian dan satuannya sama). Harga yang naik lebih dari 10% dari harga terakhir muncul sebagai peringatan di pesan
+  persetujuan. Setelah PO disetujui, harga terakhir/terendah/tertinggi, supplier, proyek, dan jumlah pembelian di
+  tab `Barang` diperbarui. Barang yang belum ada di master tidak ditambahkan otomatis.
+- **Rekam jejak supplier**: setiap barang datang dicatat di tab `Rekam Supplier` (batas kirim, waktu diterima,
+  tepat waktu, kondisi). Ringkasannya ikut tampil saat agent mencari supplier.
+- **Cegah bayar dobel**: nota yang sama persis dengan nota PO lain tidak dikaitkan ke PO baru, dan keuangan serta
+  Arif diberi peringatan. Bukti transfer yang sama persis dengan bukti PO lain ditolak. PO yang sudah dibayar tidak
+  bisa ditandai dibayar lagi. Pemeriksaan "sama persis" memakai sidik file, jadi foto ulang dari nota yang sama
+  tidak terdeteksi; peringatan total/rekening dari pembacaan nota tetap berlaku.

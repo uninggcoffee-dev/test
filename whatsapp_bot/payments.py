@@ -13,12 +13,14 @@ menandai barang diterima.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import re
 import time
 from datetime import datetime
 
+from .kirim import batas_kirim
 from .nota import cek_nota
 
 log = logging.getLogger(__name__)
@@ -37,6 +39,11 @@ def _rp(n) -> str:
         return "Rp " + f"{round(float(n)):,}".replace(",", ".")
     except (TypeError, ValueError):
         return str(n or "-")
+
+
+def sidik_file(data: bytes) -> str:
+    """Sidik jari file: file yang sama persis menghasilkan sidik yang sama."""
+    return hashlib.sha256(data or b"").hexdigest()[:16]
 
 
 def parse_pay_button(button_id: str | None) -> str | None:
@@ -99,6 +106,19 @@ class Payments:
                     pass
         return out
 
+    def _sudah_dipakai(self, kolom: str, sidik: str) -> dict | None:
+        """PO lain yang sudah memakai file yang sama persis (nota atau bukti transfer)."""
+        for d in self.sheets.daftar_draf(None):
+            v = d.get(kolom) or ""
+            if kolom == "Nota":
+                try:
+                    v = json.loads(v).get("sidik", "") if v else ""
+                except (TypeError, ValueError, AttributeError):
+                    v = ""
+            if v and v == sidik:
+                return d
+        return None
+
     def _finance_targets(self) -> list[str]:
         return list(self.s.finance) or [self.s.owner_number]
 
@@ -106,6 +126,17 @@ class Payments:
     def nota_dari_supplier(self, number: str, name: str, msg: dict, now: datetime) -> str:
         media, data = self._copy_media(msg["media"], with_data=True)
         stamp = now.strftime("%Y-%m-%d %H:%M")
+        sidik = sidik_file(data)
+        lama = self._sudah_dipakai("Nota", sidik)
+        if lama:
+            status = "SUDAH DIBAYAR" if lama.get("Dibayar") else "belum dibayar"
+            pesan = (f"⚠️ NOTA DOBEL: nota dari {name} ini sama persis dengan nota PO {lama['ID']} ({status}). "
+                     "Jangan dibayar dua kali. Tidak dikaitkan ke PO lain.")
+            for to in self._finance_targets():
+                self.wa.send_media(to, media["kind"], media["id"], pesan, media.get("filename", ""))
+            if self.s.owner_number not in self._finance_targets():
+                self.notify_internal(self.s.owner_number, pesan)
+            return f"Nota ini sudah pernah kami terima untuk PO {lama['ID']}, jadi tidak dicatat ulang. Terima kasih."
         cands = self._unpaid(name)
         peringatan: list[str] = []
         if cands:
@@ -113,7 +144,7 @@ class Payments:
             baca = self.reader.read(data, media.get("mime") or "") if self.reader else None
             if self.reader:
                 peringatan = cek_nota(d["Total"], baca, self._nota_lama(name, d["ID"]))
-            simpan = {**media, "waktu": stamp}
+            simpan = {**media, "waktu": stamp, "sidik": sidik}
             if baca:
                 simpan.update({k: baca.get(k) for k in ("total", "rek_fp", "rek_last4", "rekening_bank")})
             simpan["peringatan"] = peringatan
@@ -146,7 +177,16 @@ class Payments:
     # ------------------------------------------------------------------ 2. bukti transfer dari keuangan
     def bukti_dari_finance(self, number: str, msg: dict, now: datetime) -> str | None:
         """Simpan bukti, lalu minta keuangan memilih PO. Kembalikan teks balasan (None = sudah dibalas tombol)."""
-        media = self._copy_media(msg["media"])
+        media, data = self._copy_media(msg["media"], with_data=True)
+        media["sidik"] = sidik_file(data)
+        lama = self._sudah_dipakai("Bukti", media["sidik"])
+        if lama:
+            name = self.s.finance.get(number) or ("Arif" if number == self.s.owner_number else number)
+            pesan = (f"⚠️ BUKTI DOBEL: bukti transfer dari {name} sama persis dengan bukti PO {lama['ID']} "
+                     f"({lama['Vendor']}, {_rp(lama['Total'])}) yang sudah tercatat dibayar. Tidak dipakai lagi.")
+            if number != self.s.owner_number:
+                self.notify_internal(self.s.owner_number, pesan)
+            return pesan + " Kalau ini pembayaran lain, kirim foto bukti transfer yang baru."
         self.store.put(f"bukti:{number}", json.dumps(media))
         m = ID_RE.search(msg.get("text") or "")
         if m:
@@ -173,7 +213,9 @@ class Payments:
         d = self.sheets.ambil_draf(draf_id)
         if not d:
             return f"PO {draf_id} tidak ditemukan."
-        if d["Status"] != APPROVED or d.get("Dibayar"):
+        if d.get("Dibayar"):
+            return f"⚠️ PO {draf_id} sudah tercatat dibayar ({d['Dibayar']}). Jangan dibayar dua kali."
+        if d["Status"] != APPROVED:
             return f"PO {draf_id} tidak menunggu pembayaran (status: {d['Status']})."
         media = json.loads(raw)
         stamp = now.strftime("%d-%m-%y %H:%M")
@@ -182,7 +224,7 @@ class Payments:
         selesai = diterima_ok(d)
         self.sheets.update_status_po(d["File ID"], int(float(d["No PO"])), REKAP_DONE if selesai else REKAP_PAID,
                                      f"Dibayar ({name}) {stamp}" + ("" if terkirim else "; bukti belum terkirim ke supplier"))
-        fields = {"Dibayar": f"{stamp} oleh {name}"}
+        fields = {"Dibayar": f"{stamp} oleh {name}", "Bukti": media.get("sidik", "")}
         if selesai:
             fields["Status"] = DONE
         self.sheets.ubah_draf(draf_id, **fields)
@@ -237,6 +279,8 @@ class Payments:
         stamp = now.strftime("%d-%m-%y %H:%M")
         name = self.s.receivers.get(number) or ("Arif" if number == self.s.owner_number else number)
         no = int(float(d["No PO"]))
+        if not d.get("Diterima"):  # kedatangan pertama saja; penyelesaian masalah oleh Arif tidak dihitung ulang
+            self._rekam(d, now, kondisi)
         if kondisi != "sesuai":
             self.sheets.update_status_po(d["File ID"], no, REKAP_PAID if d.get("Dibayar") else REKAP_PROCESS,
                                          f"Barang {kondisi} ({name}) {stamp}")
@@ -265,6 +309,17 @@ class Payments:
             for f in self.s.finance:
                 self.notify_internal(f, f"Barang PO {draf_id} dari {d['Vendor']} ({_rp(d['Total'])}) sudah diterima {name}.")
         return hasil
+
+    def _rekam(self, d: dict, now: datetime, kondisi: str) -> None:
+        batas = batas_kirim(d.get("Janji kirim"))
+        try:
+            self.sheets.catat_rekam({
+                "Tanggal": now.strftime("%Y-%m-%d %H:%M"), "PO": d["ID"], "Supplier": d["Vendor"],
+                "Batas kirim": batas.strftime("%Y-%m-%d %H:%M") if batas else "",
+                "Diterima": now.strftime("%Y-%m-%d %H:%M"),
+                "Tepat waktu": ("ya" if now <= batas else "tidak") if batas else "-", "Kondisi": kondisi})
+        except Exception:
+            log.warning("Gagal mencatat rekam supplier %s", d.get("ID"), exc_info=True)
 
     def catatan_masalah(self, number: str, text: str, now: datetime) -> str | None:
         """Keterangan dari penerima setelah menandai kurang/rusak (berlaku 2 jam)."""
