@@ -26,7 +26,7 @@ PERMINTAAN_HEADER = ["ID", "Tanggal", "Proyek", "Peminta", "Nomor peminta", "Bar
                      "Lokasi kirim", "Status", "Catatan"]
 DRAF_HEADER = ["ID", "Dibuat", "Proyek", "File PO", "File ID", "No PO", "Vendor", "Total", "Rincian",
                "Pembanding", "Peminta", "Nomor peminta", "Status", "Draf pesan supplier", "Notif terkirim",
-               "Diputuskan", "Nota", "Dibayar"]
+               "Diputuskan", "Nota", "Dibayar", "Diterima"]
 PENAWARAN_HEADER = ["ID", "Dibuat", "Proyek", "ID permintaan", "Supplier", "Nomor supplier", "Barang",
                     "Lokasi kirim", "Tanggal butuh", "Harga maks", "Status", "Penawaran", "Total", "Ongkir",
                     "Waktu kirim", "Cara bayar", "Putaran tawar", "Peminta", "Nomor peminta", "Diperbarui", "Catatan"]

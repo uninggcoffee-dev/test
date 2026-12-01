@@ -180,6 +180,9 @@ dan hanya bila supplier membalas dalam 23 jam terakhir (selain itu Arif mendapat
 2. Keuangan membayar sendiri, lalu mengirim foto bukti transfer ke bot dan memilih PO lewat tombol
    (atau menulis ID PO di keterangan foto, atau membalas `bayar <ID PO>`).
 3. Bot mengirim bukti ke supplier (bila supplier chat dalam 23 jam terakhir), status di Rekap Payment jadi
-   `Sudah Selesai`, kolom `Dibayar` di tab Draf PO terisi, dan Arif dikabari.
+   `Sudah dibayar`, kolom `Dibayar` di tab Draf PO terisi, dan Arif dikabari.
+4. Penerima barang (`RECEIVER_NUMBERS`, mis. Alvin) mengirim foto barang / "barang datang" lalu memilih PO, atau
+   membalas `terima <ID PO>`. Urutan bayar dan terima boleh mana saja; status `Sudah Selesai` dipasang setelah
+   keduanya terjadi. Kalau barang diterima duluan, keuangan dikabari bahwa PO siap dibayar.
 
-Hanya nomor keuangan dan Arif yang bisa menandai PO sudah dibayar. Bot tidak pernah membayar.
+Hanya nomor keuangan dan Arif yang bisa menandai PO sudah dibayar, dan hanya penerima barang dan Arif yang bisa menandai barang diterima. Bot tidak pernah membayar.

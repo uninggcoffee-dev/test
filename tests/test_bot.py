@@ -571,11 +571,12 @@ class PayCfg(SupCfg):
     def __init__(self):
         self.suppliers = {"62877": "UD Berkah"}
         self.finance = {"62899": "Ica"}
+        self.receivers = {"62855": "Alvin"}
         self.team = {"62812": "Budi"}
 
     @property
     def allowed_numbers(self):
-        return set(self.team) | set(self.finance) | {self.owner_number}
+        return set(self.team) | set(self.finance) | set(self.receivers) | {self.owner_number}
 
 
 class PayWA(SupWA):
@@ -633,12 +634,20 @@ def test_nota_flow_end_to_end(tmp_path):
     bot.handle({"id": "c", "from": "62899", "type": "image", "text": "", "media": img})
     to, body, buttons = wa.sent[-1]
     assert to == "62899" and buttons == [("bayar:PBG-202612-3", "PBG-202612-3")]
-    # 3. Ica tekan tombol -> bukti ke supplier, status selesai, Arif dikabari
+    # 3. Ica tekan tombol -> bukti ke supplier, status "Sudah dibayar", Arif dikabari
     bot.handle({"id": "d", "from": "62899", "type": "interactive", "text": "PBG-202612-3",
                 "button_id": "bayar:PBG-202612-3"})
     assert wa.media[-1][:2] == ("supplier", "62877")
+    assert sh.status_calls[-1] == ("file", 3, "Sudah dibayar") and sh.draf["Status"] == "Disetujui"
+    assert any(m[0] == "62811" and "Sudah dibayar" in m[1] for m in wa.sent if len(m) == 2)
+    # Ica tidak bisa menandai barang diterima
+    bot.handle({"id": "d2", "from": "62899", "type": "text", "text": "terima PBG-202612-3"})
+    assert sh.draf.get("Diterima", "") == ""
+    # 4. Alvin kirim foto barang -> tombol -> diterima -> Sudah Selesai
+    bot.handle({"id": "d3", "from": "62855", "type": "image", "text": "", "media": img})
+    assert wa.sent[-1][2] == [("terima:PBG-202612-3", "PBG-202612-3")]
+    bot.handle({"id": "d4", "from": "62855", "type": "interactive", "text": "x", "button_id": "terima:PBG-202612-3"})
     assert sh.status_calls[-1] == ("file", 3, "Sudah Selesai") and sh.draf["Status"] == "Selesai"
-    assert any(m[0] == "62811" and "Sudah Selesai" in m[1] for m in wa.sent if len(m) == 2)
     # tidak bisa dibayar dua kali
     bot.handle({"id": "e", "from": "62899", "type": "text", "text": "bayar PBG-202612-3"})
     assert "tidak menunggu pembayaran" in wa.sent[-1][1] or "Bukti transfer belum ada" in wa.sent[-1][1]
@@ -652,4 +661,19 @@ def test_bukti_not_sent_to_supplier_outside_window(tmp_path):
     img = {"id": "m-in", "kind": "image", "mime": "image/jpeg", "filename": ""}
     out = pay.bukti_dari_finance("62899", {"text": "bukti PBG-202612-3", "media": img}, datetime(2026, 12, 2, 9))
     assert "BELUM terkirim" in out and not [m for m in wa.media if m[0] == "supplier"]
-    assert sh.status_calls[-1][2] == "Sudah Selesai" and notes == ["62811"]
+    assert sh.status_calls[-1][2] == "Sudah dibayar" and notes == ["62811"]
+
+
+def test_receive_before_payment(tmp_path):
+    from whatsapp_bot.payments import Payments
+    sh, wa, st = PenawaranSheets(_approved()), PayWA(), Store(str(tmp_path / "r.db"))
+    notes = []
+    pay = Payments(PayCfg(), sh, wa, st, lambda to, t: notes.append((to, t)))
+    now = datetime(2026, 12, 2, 9)
+    assert "Hanya penerima barang" in pay.tandai_diterima("62812", "PBG-202612-3", now)
+    out = pay.tandai_diterima("62855", "PBG-202612-3", now)
+    assert "Menunggu pembayaran" in out and sh.status_calls[-1][2] == "Sedang Proses"
+    assert {to for to, _ in notes} == {"62811", "62899"}  # Arif dan Ica dikabari
+    img = {"id": "m-in", "kind": "image", "mime": "image/jpeg", "filename": ""}
+    out = pay.bukti_dari_finance("62899", {"text": "PBG-202612-3", "media": img}, now)
+    assert "Sudah Selesai" in out and sh.status_calls[-1][2] == "Sudah Selesai" and sh.draf["Status"] == "Selesai"

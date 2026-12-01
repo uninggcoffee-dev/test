@@ -19,7 +19,7 @@ from .approval import Approvals, parse_decision
 from .config import load_settings, normalize_number
 from .sheets import Sheets
 from .store import Store
-from .payments import Payments, parse_pay_button
+from .payments import Payments, parse_pay_button, parse_receive_button
 from .supplier import SupplierAgent, SupplierCtx, SupplierDesk
 from .wa import WhatsApp, extract_messages, verify_signature
 
@@ -98,6 +98,20 @@ class Bot:
             if decision:
                 approve, draf_id = decision
                 self.wa.send_text(sender, self.approvals.decide(draf_id, approve, now))
+                return
+        is_receiver = sender in getattr(self.s, "receivers", {})
+        if is_owner or is_receiver:
+            text = msg.get("text", "")
+            rid = parse_receive_button(msg.get("button_id"))
+            m = re.match(r"^\s*terima\s+([A-Za-z0-9]+-\d{6}-\d+)\s*$", text, re.I)
+            if rid or m:
+                self.wa.send_text(sender, self.payments.tandai_diterima(sender, (rid or m.group(1)).upper(), now))
+                return
+            if is_receiver and (msg.get("media") or re.match(
+                    r"^\s*(terima|diterima|barang (sudah )?(datang|sampai|masuk|diterima))\b", text, re.I)):
+                reply = self.payments.minta_pilih_terima(sender)
+                if reply:
+                    self.wa.send_text(sender, reply)
                 return
         is_finance = sender in getattr(self.s, "finance", {})
         if is_owner or is_finance:

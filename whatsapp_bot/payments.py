@@ -4,9 +4,12 @@
    ditautkan ke PO yang sudah disetujui untuk supplier itu.
 2. Ica membayar sendiri (bot tidak pernah membayar), lalu mengirim bukti transfer (foto/PDF) ke bot.
 3. Ica memilih PO lewat tombol (atau menulis ID PO di keterangan foto) -> bot mengirim bukti transfer ke supplier,
-   status di Rekap Payment jadi "Sudah Selesai", dan Arif dikabari.
+   status di Rekap Payment jadi "Sudah dibayar", dan Arif dikabari.
+4. Penerima barang (Alvin) mengonfirmasi barang diterima. Urutan bayar/terima boleh mana saja: status
+   "Sudah Selesai" baru dipasang setelah PO sudah dibayar DAN barangnya diterima.
 
-Hanya nomor keuangan dan Arif yang bisa menandai PO sudah dibayar.
+Hanya nomor keuangan dan Arif yang bisa menandai PO sudah dibayar; hanya penerima barang dan Arif yang bisa
+menandai barang diterima.
 """
 from __future__ import annotations
 
@@ -21,6 +24,8 @@ log = logging.getLogger(__name__)
 APPROVED = "Disetujui"
 DONE = "Selesai"
 REKAP_DONE = "Sudah Selesai"
+REKAP_PAID = "Sudah dibayar"
+REKAP_PROCESS = "Sedang Proses"
 WINDOW_SECONDS = 23 * 3600
 ID_RE = re.compile(r"\b([A-Za-z0-9]+-\d{6}-\d+)\b")
 
@@ -34,6 +39,12 @@ def _rp(n) -> str:
 
 def parse_pay_button(button_id: str | None) -> str | None:
     if button_id and button_id.startswith("bayar:"):
+        return button_id.partition(":")[2] or None
+    return None
+
+
+def parse_receive_button(button_id: str | None) -> str | None:
+    if button_id and button_id.startswith("terima:"):
         return button_id.partition(":")[2] or None
     return None
 
@@ -124,16 +135,63 @@ class Payments:
         stamp = now.strftime("%d-%m-%y %H:%M")
         name = self.s.finance.get(number) or ("Arif" if number == self.s.owner_number else number)
         terkirim = self._kirim_bukti(d, media)
-        self.sheets.update_status_po(d["File ID"], int(float(d["No PO"])), REKAP_DONE,
+        selesai = bool(d.get("Diterima"))
+        self.sheets.update_status_po(d["File ID"], int(float(d["No PO"])), REKAP_DONE if selesai else REKAP_PAID,
                                      f"Dibayar ({name}) {stamp}" + ("" if terkirim else "; bukti belum terkirim ke supplier"))
-        self.sheets.ubah_draf(draf_id, Status=DONE, Dibayar=f"{stamp} oleh {name}")
+        fields = {"Dibayar": f"{stamp} oleh {name}"}
+        if selesai:
+            fields["Status"] = DONE
+        self.sheets.ubah_draf(draf_id, **fields)
         self.store.put(f"bukti:{number}", "")
-        hasil = (f"✅ PO {draf_id} ({d['Vendor']}, {_rp(d['Total'])}) ditandai *Sudah Selesai*. "
+        status = "*Sudah Selesai* (barang sudah diterima)" if selesai else "*Sudah dibayar* (menunggu barang diterima)"
+        hasil = (f"✅ PO {draf_id} ({d['Vendor']}, {_rp(d['Total'])}) ditandai {status}. "
                  + ("Bukti transfer sudah dikirim ke supplier." if terkirim else
                     "Bukti transfer BELUM terkirim ke supplier (supplier tidak aktif chat dalam 24 jam terakhir), "
                     "mohon kirim manual."))
         if number != self.s.owner_number:
             self.notify_internal(self.s.owner_number, f"{name}: {hasil}")
+        return hasil
+
+    # ------------------------------------------------------------------ 4. barang diterima
+    def _belum_diterima(self) -> list[dict]:
+        return [d for d in self.sheets.daftar_draf(APPROVED) if not d.get("Diterima")]
+
+    def minta_pilih_terima(self, number: str) -> str | None:
+        rows = self._belum_diterima()
+        if not rows:
+            return "Tidak ada PO disetujui yang menunggu barang datang."
+        top = rows[-3:]
+        body = "Barang dari PO mana yang sudah diterima?\n" + "\n".join(
+            f"- {d['ID']}: {d['Vendor']}, {d['Proyek']}" for d in top)
+        if len(rows) > len(top):
+            body += "\nKalau tidak ada di tombol, balas: terima <ID PO>"
+        self.wa.send_buttons(number, body, [(f"terima:{d['ID']}", d["ID"][-20:]) for d in top])
+        return None
+
+    def tandai_diterima(self, number: str, draf_id: str, now: datetime) -> str:
+        if number not in getattr(self.s, "receivers", {}) and number != self.s.owner_number:
+            return "Hanya penerima barang atau Arif yang bisa menandai barang diterima."
+        d = self.sheets.ambil_draf(draf_id)
+        if not d:
+            return f"PO {draf_id} tidak ditemukan."
+        if d["Status"] != APPROVED or d.get("Diterima"):
+            return f"PO {draf_id} tidak menunggu barang datang (status: {d['Status']})."
+        stamp = now.strftime("%d-%m-%y %H:%M")
+        name = self.s.receivers.get(number) or ("Arif" if number == self.s.owner_number else number)
+        sudah_bayar = bool(d.get("Dibayar"))
+        self.sheets.update_status_po(d["File ID"], int(float(d["No PO"])),
+                                     REKAP_DONE if sudah_bayar else REKAP_PROCESS, f"Barang diterima ({name}) {stamp}")
+        fields = {"Diterima": f"{stamp} oleh {name}"}
+        if sudah_bayar:
+            fields["Status"] = DONE
+        self.sheets.ubah_draf(draf_id, **fields)
+        hasil = (f"✅ Barang PO {draf_id} ({d['Vendor']}) dicatat sudah diterima. "
+                 + ("Status *Sudah Selesai*." if sudah_bayar else "Menunggu pembayaran."))
+        if number != self.s.owner_number:
+            self.notify_internal(self.s.owner_number, f"{name}: {hasil}")
+        if not sudah_bayar:
+            for f in self.s.finance:
+                self.notify_internal(f, f"Barang PO {draf_id} dari {d['Vendor']} ({_rp(d['Total'])}) sudah diterima {name}.")
         return hasil
 
     def _kirim_bukti(self, d: dict, media: dict) -> bool:
