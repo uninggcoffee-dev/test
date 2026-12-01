@@ -62,6 +62,7 @@ def extract_messages(payload: dict) -> Iterator[dict]:
                     "text": "",
                     "image_id": None,
                     "button_id": None,
+                    "media": None,  # {"id", "kind", "mime", "filename"} untuk foto/dokumen
                 }
                 t = m.get("type")
                 if t == "text":
@@ -70,6 +71,14 @@ def extract_messages(payload: dict) -> Iterator[dict]:
                     img = m.get("image") or {}
                     msg["image_id"] = img.get("id")
                     msg["text"] = img.get("caption", "")
+                    msg["media"] = {"id": img.get("id"), "kind": "image", "mime": img.get("mime_type", "image/jpeg"),
+                                    "filename": ""}
+                elif t == "document":
+                    doc = m.get("document") or {}
+                    msg["text"] = doc.get("caption", "")
+                    msg["media"] = {"id": doc.get("id"), "kind": "document",
+                                    "mime": doc.get("mime_type", "application/pdf"),
+                                    "filename": doc.get("filename", "nota")}
                 elif t == "interactive":
                     inter = m.get("interactive") or {}
                     reply = inter.get("button_reply") or inter.get("list_reply") or {}
@@ -148,6 +157,31 @@ class WhatsApp:
                          "components": [{"type": "body",
                                          "parameters": [{"type": "text", "text": template_param(p)} for p in params]}]},
         })
+
+    def upload_media(self, data: bytes, mime: str, filename: str = "file") -> str:
+        r = self.http.post(f"{self.base}/{self.phone_number_id}/media",
+                           data={"messaging_product": "whatsapp", "type": mime},
+                           files={"file": (filename or "file", data, mime)})
+        out = r.json() if r.content else {}
+        if r.status_code >= 400:
+            raise WhatsAppError(r.status_code, out)
+        return out["id"]
+
+    def _send_media(self, to: str, kind: str, media_id: str, caption: str = "", filename: str = "") -> None:
+        body: dict = {"id": media_id}
+        if caption:
+            body["caption"] = caption[:1000]
+        if kind == "document":
+            body["filename"] = filename or "nota.pdf"
+        self._post({"messaging_product": "whatsapp", "to": to, "type": kind, kind: body})
+
+    def send_media(self, to: str, kind: str, media_id: str, caption: str = "", filename: str = "") -> None:
+        self._guard(to)
+        self._send_media(to, kind, media_id, caption, filename)
+
+    def send_supplier_media(self, to: str, kind: str, media_id: str, caption: str = "", filename: str = "") -> None:
+        self._guard_supplier(to)
+        self._send_media(to, kind, media_id, caption, filename)
 
     def mark_read(self, message_id: str) -> None:
         try:

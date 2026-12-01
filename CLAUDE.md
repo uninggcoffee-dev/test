@@ -120,6 +120,7 @@ Perintah di folder `.claude/commands/` bisa dipanggil langsung:
 
 `whatsapp_bot/` menjalankan aturan yang sama lewat WhatsApp (prompt di `whatsapp_bot/prompt.py`). Kalau aturan di file ini berubah, sesuaikan juga prompt tersebut. Persetujuan PO di WhatsApp hanya bisa dari nomor Arif dan tidak lewat AI.
 Tanya harga dan tawar-menawar dengan supplier ada di `whatsapp_bot/supplier.py`; pesan supplier tidak pernah bisa menyetujui PO.
+Alur nota → keuangan (Ica) → bukti transfer → supplier ada di `whatsapp_bot/payments.py` (tanpa AI). Bot tidak pernah membayar; hanya keuangan atau Arif yang menandai PO lunas.
 
 ## 9. Gaya komunikasi
 

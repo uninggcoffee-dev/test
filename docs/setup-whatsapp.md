@@ -169,3 +169,17 @@ Aturan: bot boleh bertanya harga dan menawar (angka hanya dalam batas harga dari
 Bot tidak boleh memesan, menyetujui harga, atau membicarakan pembayaran; balasan yang memuat kalimat seperti itu
 diganti balasan aman dan Arif diberi tahu. Pesanan final dikirim ke supplier hanya setelah Arif menekan Setuju,
 dan hanya bila supplier membalas dalam 23 jam terakhir (selain itu Arif mendapat link wa.me untuk kirim sendiri).
+
+## Nota dan pembayaran
+
+`FINANCE_NUMBERS` berisi nomor bagian keuangan (mis. Ica). Alurnya tanpa AI:
+
+1. Supplier mengirim nota (foto/PDF) ke bot. Bot meneruskannya ke keuangan (atau ke Arif bila belum ada nomor
+   keuangan), ditautkan ke PO yang sudah disetujui dan belum dibayar untuk supplier itu. Kalau belum ada PO disetujui
+   tapi ada permintaan harga terbuka, kiriman dianggap penawaran dan hanya diteruskan ke Arif.
+2. Keuangan membayar sendiri, lalu mengirim foto bukti transfer ke bot dan memilih PO lewat tombol
+   (atau menulis ID PO di keterangan foto, atau membalas `bayar <ID PO>`).
+3. Bot mengirim bukti ke supplier (bila supplier chat dalam 23 jam terakhir), status di Rekap Payment jadi
+   `Sudah Selesai`, kolom `Dibayar` di tab Draf PO terisi, dan Arif dikabari.
+
+Hanya nomor keuangan dan Arif yang bisa menandai PO sudah dibayar. Bot tidak pernah membayar.
