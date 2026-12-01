@@ -101,7 +101,8 @@ Tulis rekomendasi singkat: "Rekomendasi: Supplier X, total Rp ..., alasan: ...".
 | Wajib 2+ penawaran jika total di atas | Rp 5.000.000 |
 | Peringatan harga naik dibanding pembelian terakhir | > 10% |
 | Peringatan pembelian melebihi anggaran proyek | > 90% anggaran terpakai |
-| Pengingat barang belum datang | 1 hari setelah janji kirim |
+| Batas jam barang sampai di lokasi | Sebelum 17.00, kecuali permintaan khusus kirim malam (lembur) — keputusan Arif 2026-12-01 |
+| Pengingat barang belum datang | Begitu lewat batas jam di tanggal janji kirim |
 | Toleransi selisih tab per-PO vs Rekap Payment | Rp 0 (harus sama persis) |
 
 Pemilik boleh mengubah angka-angka ini kapan saja.

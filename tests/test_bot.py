@@ -831,3 +831,25 @@ def test_jadwal_barang_telat_dan_nota_belum_dibayar(tmp_path):
     assert [to for to, t in sent if "Nota PO D3" in t] == ["62838"]
     assert j.tick(datetime(2026, 12, 1, 15, 0)) == []  # sekali sehari
     assert sorted(j.tick(datetime(2026, 12, 2, 9, 0))) == ["nota:D3", "telat:D1"]
+
+
+def test_jadwal_batas_kirim_jam_17_dan_lembur(tmp_path):
+    rows = [
+        _po("D1", 1_000, status="Disetujui", **{"Janji kirim": "2026-12-01"}),
+        _po("D2", 1_000, status="Disetujui", **{"Janji kirim": "2026-12-01 21:00"}),  # lembur malam
+    ]
+    j, _, sent = _jadwal(tmp_path, rows)
+    assert j.tick(datetime(2026, 12, 1, 16, 45)) == []
+    assert j.tick(datetime(2026, 12, 1, 17, 0)) == ["telat:D1"]
+    assert "jam 17.00" in sent[0][1]
+    assert j.tick(datetime(2026, 12, 1, 19, 45)) == []  # D2 belum lewat jam 21.00
+    assert sorted(j.tick(datetime(2026, 12, 2, 7, 0))) == ["telat:D1", "telat:D2"]
+
+
+def test_keterangan_kirim_untuk_supplier():
+    from whatsapp_bot.kirim import batas_kirim, keterangan_kirim
+    assert keterangan_kirim("2026-12-05") == "2026-12-05, sampai lokasi sebelum jam 17.00"
+    assert "lembur" in keterangan_kirim("2026-12-05 20:00")
+    assert batas_kirim("2026-12-05") == datetime(2026, 12, 5, 17, 0)
+    assert batas_kirim("2026-12-05 20.30") == datetime(2026, 12, 5, 20, 30)
+    assert batas_kirim("besok") is None

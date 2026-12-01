@@ -3,15 +3,17 @@
 - Pengingat PO yang belum disetujui Arif.
 - PO kecil lolos otomatis bila Arif tidak menjawab (keputusan Arif 2026-12-01: maks Rp 2 juta, setelah 4 jam,
   total maks Rp 5 juta per hari). Arif selalu dikabari.
-- Pengingat barang belum datang 1 hari setelah janji kirim (ke Arif, peminta, penerima barang).
+- Pengingat barang belum datang setelah lewat batas janji kirim (ke Arif, peminta, penerima barang). Batasnya jam 17.00
+  pada tanggal janji, kecuali ada jam khusus kirim malam/lembur (keputusan Arif 2026-12-01).
 - Pengingat nota yang belum dibayar ke keuangan.
 Setiap pengingat dikirim paling banyak sekali per hari per PO.
 """
 from __future__ import annotations
 
 import logging
-from datetime import date, datetime, timedelta
+from datetime import datetime
 
+from .kirim import batas_kirim
 from .payments import APPROVED, diterima_ok
 from .sheets import PENDING
 
@@ -41,11 +43,6 @@ def _waktu(text: str) -> datetime | None:
         except ValueError:
             continue
     return None
-
-
-def _tanggal(text: str) -> date | None:
-    w = _waktu(text)
-    return w.date() if w else None
 
 
 class Jadwal:
@@ -92,11 +89,11 @@ class Jadwal:
             if d["Status"] != APPROVED:
                 continue
             # 2. barang belum datang
-            janji = _tanggal(d.get("Janji kirim", ""))
-            if janji and not diterima_ok(d) and now.date() > janji + timedelta(days=1) \
+            batas = batas_kirim(d.get("Janji kirim", ""))
+            if batas and not diterima_ok(d) and now >= batas \
                     and self._sekali_sehari(f"telat:{d['ID']}", now):
-                pesan = (f"⏰ Barang PO {d['ID']} dari {d['Vendor']} dijanjikan {janji:%d-%m-%Y} tapi belum dicatat "
-                         "diterima. Mohon dicek ke supplier.")
+                pesan = (f"⏰ Barang PO {d['ID']} dari {d['Vendor']} dijanjikan sampai {batas:%d-%m-%Y} jam "
+                         f"{batas:%H.%M} tapi belum dicatat diterima. Mohon dicek ke supplier.")
                 for to in {self.s.owner_number, d.get("Nomor peminta") or self.s.owner_number, *self.s.receivers}:
                     if to in self.s.allowed_numbers:
                         self.notify(to, pesan)

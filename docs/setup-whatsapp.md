@@ -202,7 +202,8 @@ Tiap 15 menit, jam 07.00-20.00 WIB, bot (tanpa AI) memeriksa tab Draf PO:
 - PO menunggu persetujuan lebih dari 2 jam: Arif diingatkan (sekali sehari per PO).
 - PO sampai Rp 2.000.000 yang 4 jam tidak dijawab Arif disetujui otomatis, selama total yang lolos otomatis hari itu
   tidak melebihi Rp 5.000.000. Arif selalu dikabari, dan keterangan di file PO menyebut "otomatis".
-- Barang belum dicatat diterima 1 hari setelah tanggal janji kirim: Arif, peminta, dan penerima barang diingatkan.
+- Barang belum dicatat diterima setelah jam 17.00 pada tanggal janji kirim (atau jam khusus kirim malam/lembur bila
+  diminta): Arif, peminta, dan penerima barang diingatkan. Pertanyaan harga ke supplier juga menyebut batas jam 17.00.
 - Nota belum dibayar 3 hari: keuangan diingatkan.
 
 Pengingat hanya sampai ke orang yang mengirim pesan ke bot dalam 24 jam terakhir (aturan WhatsApp).

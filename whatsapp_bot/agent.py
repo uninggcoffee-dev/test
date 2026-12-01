@@ -104,7 +104,7 @@ class PurchasingAgent:
                 pesan_supplier: Pesan pesanan WhatsApp yang sopan untuk supplier (barang, jumlah, harga sepakat, alamat kirim, tanggal, cara bayar). Pesan ini baru dikirim ke supplier SETELAH Arif menekan Setuju.
                 id_permintaan: ID permintaan terkait (opsional).
                 ongkir: Ongkos kirim dalam Rupiah (opsional).
-                janji_kirim: Tanggal supplier berjanji barang sampai (YYYY-MM-DD), kalau sudah disepakati. Dipakai untuk pengingat barang telat.
+                janji_kirim: Tanggal supplier berjanji barang sampai (YYYY-MM-DD, artinya sebelum jam 17.00), kalau sudah disepakati. Tulis "YYYY-MM-DD HH:MM" hanya untuk kiriman malam yang khusus diminta (lembur). Dipakai untuk pengingat barang telat.
             """
             p = s.project(proyek)
             if not p:
@@ -181,7 +181,7 @@ class PurchasingAgent:
                 suppliers: Nama supplier baku (dari cari_supplier), sebaiknya 2-3 supplier.
                 barang: Daftar barang lengkap dengan spesifikasi, jumlah, dan satuan, satu barang per baris.
                 lokasi_kirim: Alamat atau lokasi pengiriman.
-                tanggal_butuh: Tanggal barang dibutuhkan (YYYY-MM-DD).
+                tanggal_butuh: Tanggal barang dibutuhkan (YYYY-MM-DD); barang harus sampai sebelum jam 17.00. Tulis "YYYY-MM-DD HH:MM" hanya kalau peminta khusus minta kirim malam (lembur).
                 id_permintaan: ID permintaan terkait (REQ-...), kalau ada.
                 batas_harga_total: Batas harga total (barang + ongkir) untuk menawar. Hanya dipakai kalau Arif sendiri yang menyebutkannya; 0 kalau tidak ada.
             """
