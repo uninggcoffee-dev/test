@@ -1104,3 +1104,78 @@ def test_harga_borongan_tidak_dianggap_harga_satuan():
               ["", "Balok 5x7", "batang", "36"]]
     items = parse_file_po(rekap, {"November 2026": detail})[0].items
     assert items[0]["harga"] is None and items[0]["total"] == 2_000_000
+
+
+def test_laporan_format_lama_tab_per_tanggal_tanpa_vendor():
+    from whatsapp_bot.laporan import parse_file_po, susun
+    rekap = [["No", "Tanggal", "Nama Vendor", "Total P.O", "Status"],
+             ["1", "02-10-26", "", " Rp 3.500.000 ", "Sudah Selesai"],
+             ["2", "03-10-26", "", " Rp 1.000.000 ", "Sudah Selesai"],
+             ["3", "", "", " Rp - ", ""]]
+    tab = [["NO.", "URAIAN ", "SATUAN", "VOLUME", "KETERANGAN", "HARGA", "TOTAL", "Tanggal"],
+           ["1", "Sewa pompa", "Unit", "1", "Pak Budi", " Rp 1.200.000 ", " Rp 1.200.000 ", "02-10-26"],
+           ["2", "", "", "", "", "", " Rp - ", "02-10-26"],
+           ["3", "Kabel NYM", "Roll", "2", "Toko Sinar", " Rp 900.000 ", " Rp 1.800.000 ", "02-10-26"],
+           ["4", "Isolasi", "Pcs", "50", "", " Rp 10.000 ", " Rp 500.000 ", "02-10-26"]]
+    pos = parse_file_po(rekap, {"Catatan Revisi": [["x"]], "021026": tab})
+    assert [(p.no, p.total) for p in pos] == [(1, 3_500_000), (2, 1_000_000)]
+    assert [i["vendor"] for i in pos[0].items] == ["Pak Budi", "Toko Sinar", "Toko Sinar"]
+    h = susun({"P": pos}, {"pak budi": "Budi"})
+    sup = {s["Supplier"]: s["Total"] for s in h["supplier"]}
+    assert sup == {"Toko Sinar": 2_300_000, "Budi": 1_200_000, "(vendor tidak tercatat)": 1_000_000}
+    assert sum(sup.values()) == h["proyek"][0]["Total"]
+
+
+def test_laporan_nomor_po_dobel_tidak_hilang():
+    from whatsapp_bot.laporan import parse_file_po
+    rekap = [["No", "Tanggal", "Nama Vendor", "Total P.O", "Status"],
+             ["1", "1/11/26", "UD A", " Rp 5.700.000 ", "Sudah Selesai"],
+             ["1", "18/11/26", "Toko B", " Rp 60.000 ", "Sudah Selesai"]]
+    assert [p.vendor for p in parse_file_po(rekap, {})] == ["UD A", "Toko B"]
+
+
+def test_rincian_lebih_besar_dari_rekap_ikut_rekap():
+    from whatsapp_bot.laporan import PO, susun
+    po = PO(no=1, tanggal="", vendor="", total=1_000, status="",
+            items=[{"uraian": "A", "vendor": "X", "total": 1_500}, {"uraian": "B", "vendor": "Y", "total": 500}])
+    sup = {s["Supplier"]: s["Total"] for s in susun({"P": [po]}, {})["supplier"]}
+    assert sup == {"X": 750, "Y": 250}
+
+
+def test_project_folder_lain_from_env():
+    from whatsapp_bot.config import load_settings
+    env = {"WA_TOKEN": "t", "WA_PHONE_NUMBER_ID": "1", "WA_APP_SECRET": "s", "WA_VERIFY_TOKEN": "v",
+           "OWNER_NUMBER": "0811", "MASTER_SHEET_ID": "m",
+           "PROJECTS_JSON": '[{"kode": "PA", "nama": "Proyek A", "folder_id": "f1", "nama_file": "PROYEKA", '
+                            '"folder_lain": ["f2"]}, {"kode": "X", "nama": "X", "folder_id": "f3", "nama_file": "X"}]'}
+    s = load_settings(env)
+    assert s.projects[0].folder_lain == ("f2",) and s.projects[1].folder_lain == ()
+
+
+def test_nama_baku_tanpa_nama_kontak_dalam_kurung():
+    from whatsapp_bot.laporan import alias_supplier, nama_baku
+    alias = alias_supplier([{"Nama Supplier": "CV Logam Jaya (Rina)", "Nama lain di file PO": ""},
+                            {"Nama Supplier": "TB Maju", "Nama lain di file PO": "Tb Maju (Andi)"}])
+    assert nama_baku("CV Logam Jaya", alias) == "CV Logam Jaya (Rina)"
+    assert nama_baku("Tb Maju (Dedi)", alias) == "TB Maju"
+    assert nama_baku("Bu Sari", alias) == "Bu Sari"
+
+
+def test_cek_file_po_temuan():
+    from whatsapp_bot.laporan import alias_supplier, cek_file_po, parse_file_po
+    rekap = [["No", "Tanggal", "Nama Vendor", "Total P.O", "Status"],
+             ["1", "1/11/26", "UD A", " Rp 500.000 ", ""],
+             ["1", "18/11/26", "Toko B", " Rp 60.000 ", ""],
+             ["2", "19/11/26", "Toko Baru", " Rp 100.000 ", ""],
+             ["TOTAL", "", "", " Rp 500.000 "]]
+    detail = [["NO.", "URAIAN", "SATUAN", "VOLUME", "KETERANGAN", "HARGA", "TOTAL", "Tanggal"],
+              ["1", "Sepatu", "psg", "1", "Toko B", " Rp 60.000 ", " Rp 60.000 ", "18-11-26"],
+              ["2", "Paku", "kg", "2", "Toko Baru", " Rp 60.000 ", " Rp 120.000 ", "19-11-26"]]
+    pos = parse_file_po(rekap, {"November 2026": detail})
+    alias = alias_supplier([{"Nama Supplier": "UD A"}, {"Nama Supplier": "Toko B"}])
+    t = cek_file_po(rekap, pos, alias)
+    assert any("No PO 1 dipakai 2 kali" in x for x in t)
+    assert any("UD A" in x and "rincian barang tidak ditemukan" in x for x in t)  # Sepatu milik PO 1 tgl 18
+    assert any("Toko Baru" in x and "belum ada di tab Supplier" in x for x in t)
+    assert any("selisih Rp 20.000" in x for x in t)
+    assert any("Baris TOTAL" in x and "Rp 660.000" in x for x in t)

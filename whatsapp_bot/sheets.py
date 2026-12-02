@@ -388,6 +388,15 @@ class Sheets:
         files = self.gc.list_spreadsheet_files(folder_id=project.folder_id)
         return pick_po_file(files, project, when)
 
+    def po_files_laporan(self, project: Project, when: date) -> list[tuple[dict, bool]]:
+        """File PO bulan itu dari folder utama dan folder tambahan: [(file, dari_folder_utama)]."""
+        out = []
+        for i, fid in enumerate((project.folder_id, *project.folder_lain)):
+            f = pick_po_file(self.gc.list_spreadsheet_files(folder_id=fid), project, when)
+            if f:
+                out.append((f, i == 0))
+        return out
+
     def tulis_po(self, project: Project, when: datetime, vendor: str, items: list[dict], keterangan: str) -> dict:
         f = self.po_file(project, when.date())
         if not f:

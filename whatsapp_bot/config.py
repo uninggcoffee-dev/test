@@ -21,6 +21,7 @@ class Project:
     nama: str          # nama folder proyek, mis. "YTP 428 / Rumdis Purbalingga"
     folder_id: str     # ID folder "P.O YTP ..." di Google Drive
     nama_file: str     # kata di nama file PO, mis. "PURBALINGGA" untuk "PO DESEMBER PURBALINGGA 2026"
+    folder_lain: tuple[str, ...] = ()  # folder P.O tambahan (mis. paket lain) yang hanya DIBACA untuk laporan
 
 
 @dataclass
@@ -105,7 +106,8 @@ def load_settings(env: dict | None = None) -> Settings:
             raise RuntimeError(f"Environment variable {key} belum diisi")
         return val
 
-    projects = [Project(**p) for p in json.loads(need("PROJECTS_JSON"))]
+    projects = [Project(**{**p, "folder_lain": tuple(p.get("folder_lain") or ())})
+                for p in json.loads(need("PROJECTS_JSON"))]
     owner = normalize_number(need("OWNER_NUMBER"))
     return Settings(
         wa_token=need("WA_TOKEN"),
