@@ -1179,3 +1179,44 @@ def test_cek_file_po_temuan():
     assert any("Toko Baru" in x and "belum ada di tab Supplier" in x for x in t)
     assert any("selisih Rp 20.000" in x for x in t)
     assert any("Baris TOTAL" in x and "Rp 660.000" in x for x in t)
+
+
+def test_xlsx_values_jadi_teks_seperti_sheets():
+    import io
+    import openpyxl
+    from whatsapp_bot.laporan import parse_file_po
+    from whatsapp_bot.sheets import xlsx_values
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Rekap Payment 2026"
+    ws.append(["No", "Tanggal", "Nama Vendor", "Total P.O", "Status"])
+    ws.append([1, datetime(2026, 11, 1), None, 1500000, "Sudah Selesai"])
+    ws.append([2, None, None, None, None])
+    d = wb.create_sheet("011126")
+    d.append(["NO.", "URAIAN", "SATUAN", "VOLUME", "KETERANGAN", "HARGA", "TOTAL", "Tanggal"])
+    d.append([1, "Semen", "Zak", 20, "TB Maju", 50000, 1000000.0, datetime(2026, 11, 1)])
+    d.append([2, None, None, None, None, None, 0, datetime(2026, 11, 1)])
+    d.append([3, "Pasir", "m3", 2, "UD Jaya", 250000, 500000, datetime(2026, 11, 1)])
+    buf = io.BytesIO()
+    wb.save(buf)
+    data = xlsx_values(buf.getvalue())
+    assert data["Rekap Payment 2026"][1][:4] == ["1", "01-11-26", "", "1500000"]
+    pos = parse_file_po(data.pop("Rekap Payment 2026"), data)
+    assert [(p.no, p.total) for p in pos] == [(1, 1_500_000)]
+    assert [(i["uraian"], i["vendor"], i["total"]) for i in pos[0].items] == [
+        ("Semen", "TB Maju", 1_000_000), ("Pasir", "UD Jaya", 500_000)]
+
+
+def test_keterangan_catatan_bukan_vendor():
+    from whatsapp_bot.laporan import _catatan
+    assert _catatan("isi 5 unit") and _catatan("before deliv barang") and _catatan("3 PCS")
+    assert not _catatan("Toko Online (2 unit)") and not _catatan("TB Maju") and not _catatan("UD Jaya 20Ft")
+
+
+def test_nama_baku_kata_sama_tanpa_sapaan():
+    from whatsapp_bot.laporan import alias_supplier, nama_baku
+    alias = alias_supplier([{"Nama Supplier": "Pak Budi"}, {"Nama Supplier": "Sinar Kusen Kaca"},
+                            {"Nama Supplier": "Toko Maju Jaya"}, {"Nama Supplier": "UD Maju Makmur"}])
+    assert nama_baku("Budi", alias) == "Pak Budi"
+    assert nama_baku("Sinar Kaca", alias) == "Sinar Kusen Kaca"
+    assert nama_baku("Maju", alias) == "Maju"  # cocok dengan dua supplier: tidak ditebak

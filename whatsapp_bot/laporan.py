@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 
 from .harga import angka_rp
-from .sheets import MONTHS, _cell, header_map
+from .sheets import MONTHS, XLSX_MIME, _cell, header_map
 
 log = logging.getLogger(__name__)
 
@@ -51,6 +51,15 @@ def _no(text: str) -> int | None:
     return int(float(t)) if re.fullmatch(r"\d+(\.0+)?", t) else None
 
 
+_KATA_CATATAN = re.compile(r"\b(isi|pcs|unit|paket|before|deliv|retur|lunas)\b", re.I)
+
+
+def _catatan(text: str) -> bool:
+    """KETERANGAN yang berupa catatan (mis. "isi 5 unit", "before deliv"), bukan nama vendor."""
+    t = re.sub(r"\(.*?\)", " ", text).strip()  # "Toko X (2 unit)" tetap nama vendor
+    return not t or bool(re.match(r"^\d", t) or _KATA_CATATAN.search(t))
+
+
 def _items_rows(values: list[list[str]], grouped: bool) -> dict[int | None, list[dict]]:
     """Baris barang dari tab detail. grouped=True untuk tab bulanan (kolom NO = nomor PO di baris pertama grup)."""
     if not values:
@@ -71,9 +80,11 @@ def _items_rows(values: list[list[str]], grouped: bool) -> dict[int | None, list
             cur, vendor = _no(no), ""
             tgl_grup = _ddmmyy(_cell(values, r, hm["tanggal"])) if "tanggal" in hm else None
         if not uraian:
+            vendor = ""  # baris kosong memisahkan kelompok vendor
             continue
-        if c_ven is not None and _cell(values, r, c_ven):
-            vendor = _cell(values, r, c_ven)  # vendor berlaku untuk baris di bawahnya sampai diganti
+        ket = _cell(values, r, c_ven) if c_ven is not None else ""
+        if ket and not _catatan(ket):
+            vendor = ket  # vendor berlaku untuk baris di bawahnya sampai diganti
         it = {
             "vendor": vendor,
             "tgl": tgl_grup if grouped else None,
@@ -164,20 +175,38 @@ def alias_supplier(rows: list[dict]) -> dict[str, str]:
         baku = str(r.get("Nama Supplier", "")).strip()
         if not baku:
             continue
-        out[baku.lower()] = baku
+        out[_rapi(baku).lower()] = baku
         tanpa_kurung = re.sub(r"\s*\(.*?\)\s*", " ", baku).strip().lower()
         out.setdefault(tanpa_kurung, baku)  # "CV Contoh" = "CV Contoh (nama kontak)"
         for a in re.split(r"[;\n]+", str(r.get("Nama lain di file PO", ""))):
             if a.strip():
-                out[a.strip().lower()] = baku
+                out[_rapi(a).lower()] = baku
     return out
 
 
+def _rapi(text: str) -> str:
+    return re.sub(r"\s+", " ", text or "").strip()
+
+
+_SAPAAN = {"pak", "bu", "h", "hj", "haji", "tk", "toko", "tb", "ud", "cv", "pt", "the"}
+
+
+def _token(text: str) -> set[str]:
+    return {t for t in re.findall(r"[a-z0-9]+", text.lower()) if t not in _SAPAAN and len(t) > 1}
+
+
 def nama_baku(vendor: str, alias: dict[str, str]) -> str:
-    v = vendor.strip()
-    for cand in (v, re.sub(r"\s*\(.*?\)\s*", " ", v).strip()):
+    v = _rapi(vendor)
+    for cand in (v, _rapi(re.sub(r"\(.*?\)", " ", v))):
         if cand.lower() in alias:
             return alias[cand.lower()]
+    # "Budi" = "Pak Budi" (kata sama tanpa sapaan); "Sinar Kaca" = "Sinar Kusen Kaca" (>= 2 kata cocok).
+    # Hanya dipakai bila cocok dengan tepat satu supplier.
+    tok = _token(re.sub(r"\(.*?\)", " ", v))
+    if tok:
+        cocok = {b for a, b in alias.items() if tok == _token(a) or (len(tok) >= 2 and tok <= _token(a))}
+        if len(cocok) == 1:
+            return cocok.pop()
     return v
 
 
@@ -267,6 +296,10 @@ def cek_file_po(rekap: list[list[str]], pos: list[PO], alias: dict[str, str]) ->
         rincian = sum(_total_item(i) for i in p.items)
         if rincian and abs(rincian - p.total) >= 1:
             out.append(f"{label}: rincian barang {_rp(rincian)}, selisih {_rp(rincian - p.total)}.")
+    asing = sorted({nama_baku(i["vendor"], alias) for p in pos if not p.vendor for i in p.items
+                    if i.get("vendor") and nama_baku(i["vendor"], alias) not in baku})
+    if asing:
+        out.append("Nama vendor di rincian yang belum ada di tab Supplier master: " + ", ".join(asing) + ".")
     if "no" in hm and "total" in hm:
         for r in range(1, len(rekap)):
             if _cell(rekap, r, hm["no"]).upper().startswith("TOTAL"):
@@ -325,14 +358,20 @@ class Laporan:
     def __init__(self, settings, sheets):
         self.s, self.sheets = settings, sheets
 
-    def _baca_file(self, f: dict) -> list[PO] | None:
-        sh = self.sheets.gc.open_by_key(f["id"])
-        titles = [w.title for w in sh.worksheets()]
+    def _baca_file(self, f: dict):
+        if f.get("mimeType") == XLSX_MIME:
+            data = self.sheets.baca_xlsx(f["id"])
+            titles = list(data)
+        else:
+            sh = self.sheets.gc.open_by_key(f["id"])
+            titles = [w.title for w in sh.worksheets()]
+            data = None
         rekap_t = next((t for t in titles if t.strip().lower().startswith("rekap")), None)
         if not rekap_t:
             return None
-        res = sh.values_batch_get([f"'{t}'" for t in titles]).get("valueRanges", [])
-        data = {t: (vr.get("values") or []) for t, vr in zip(titles, res)}
+        if data is None:
+            res = sh.values_batch_get([f"'{t}'" for t in titles]).get("valueRanges", [])
+            data = {t: (vr.get("values") or []) for t, vr in zip(titles, res)}
         rekap = data.pop(rekap_t)
         return rekap, parse_file_po(rekap, data)
 

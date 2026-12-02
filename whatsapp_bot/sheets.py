@@ -33,6 +33,7 @@ PENAWARAN_HEADER = ["ID", "Dibuat", "Proyek", "ID permintaan", "Supplier", "Nomo
                     "Lokasi kirim", "Tanggal butuh", "Harga maks", "Status", "Penawaran", "Total", "Ongkir",
                     "Waktu kirim", "Cara bayar", "Putaran tawar", "Peminta", "Nomor peminta", "Diperbarui", "Catatan"]
 PENDING = "Menunggu Persetujuan"
+XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
 # ---------------------------------------------------------------- helper murni
@@ -388,14 +389,34 @@ class Sheets:
         files = self.gc.list_spreadsheet_files(folder_id=project.folder_id)
         return pick_po_file(files, project, when)
 
+    def _list_po_files(self, folder_id: str) -> list[dict]:
+        """Google Sheet dan file Excel (.xlsx) di satu folder."""
+        q = (f'parents in "{folder_id}" and trashed = false and '
+             f'(mimeType = "application/vnd.google-apps.spreadsheet" or mimeType = "{XLSX_MIME}")')
+        params = {"q": q, "pageSize": 1000, "supportsAllDrives": True, "includeItemsFromAllDrives": True,
+                  "fields": "nextPageToken,files(id,name,mimeType,modifiedTime)"}
+        files = []
+        while True:
+            res = self.gc.http_client.request("get", "https://www.googleapis.com/drive/v3/files", params=params).json()
+            files += res.get("files", [])
+            if not res.get("nextPageToken"):
+                return files
+            params["pageToken"] = res["nextPageToken"]
+
     def po_files_laporan(self, project: Project, when: date) -> list[tuple[dict, bool]]:
-        """File PO bulan itu dari folder utama dan folder tambahan: [(file, dari_folder_utama)]."""
+        """File PO bulan itu (Google Sheet atau Excel) dari folder utama dan folder tambahan."""
         out = []
         for i, fid in enumerate((project.folder_id, *project.folder_lain)):
-            f = pick_po_file(self.gc.list_spreadsheet_files(folder_id=fid), project, when)
+            f = pick_po_file(self._list_po_files(fid), project, when)
             if f:
                 out.append((f, i == 0))
         return out
+
+    def baca_xlsx(self, file_id: str) -> dict[str, list[list[str]]]:
+        """Unduh file Excel dari Drive dan kembalikan isi tiap tab sebagai teks (hanya dibaca)."""
+        res = self.gc.http_client.request("get", f"https://www.googleapis.com/drive/v3/files/{file_id}",
+                                          params={"alt": "media", "supportsAllDrives": True})
+        return xlsx_values(res.content)
 
     def tulis_po(self, project: Project, when: datetime, vendor: str, items: list[dict], keterangan: str) -> dict:
         f = self.po_file(project, when.date())
@@ -532,6 +553,34 @@ class Sheets:
                 ws.batch_update(data, value_input_option="RAW")
                 return
         raise LookupError(pid)
+
+
+def _xlsx_cell(v) -> str:
+    if v is None:
+        return ""
+    if isinstance(v, datetime):
+        return v.strftime("%d-%m-%y")
+    if isinstance(v, float) and v.is_integer():
+        return str(int(v))
+    return str(v)
+
+
+def xlsx_values(data: bytes) -> dict[str, list[list[str]]]:
+    """Isi file .xlsx (nilai tersimpan, bukan rumus) per tab, dalam bentuk teks seperti Google Sheets."""
+    import io
+
+    import openpyxl
+    wb = openpyxl.load_workbook(io.BytesIO(data), data_only=True, read_only=True)
+    try:
+        out = {}
+        for ws in wb.worksheets:
+            rows = [[_xlsx_cell(c) for c in row] for row in ws.iter_rows(values_only=True)]
+            while rows and not any(rows[-1]):
+                rows.pop()
+            out[ws.title] = rows
+        return out
+    finally:
+        wb.close()
 
 
 def ringkas_rekam(rows: list[dict]) -> dict[str, str]:
