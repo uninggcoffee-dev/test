@@ -16,6 +16,7 @@ class Store:
         with self.lock:
             self.db.execute("CREATE TABLE IF NOT EXISTS processed (id TEXT PRIMARY KEY, ts REAL)")
             self.db.execute("CREATE TABLE IF NOT EXISTS history (sender TEXT, role TEXT, content TEXT, ts REAL)")
+            self.db.execute("CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT, ts REAL)")
             self.db.commit()
 
     def first_time(self, message_id: str) -> bool:
@@ -32,6 +33,16 @@ class Store:
         with self.lock:
             self.db.execute("INSERT INTO history VALUES (?, ?, ?, ?)", (sender, role, content, time.time()))
             self.db.commit()
+
+    def put(self, key: str, value: str) -> None:
+        with self.lock:
+            self.db.execute("INSERT OR REPLACE INTO kv VALUES (?, ?, ?)", (key, value, time.time()))
+            self.db.commit()
+
+    def get(self, key: str, max_age: float = 86400) -> str | None:
+        with self.lock:
+            row = self.db.execute("SELECT v, ts FROM kv WHERE k=?", (key,)).fetchone()
+        return row[0] if row and time.time() - row[1] < max_age else None
 
     def last_user_ts(self, sender: str) -> float:
         """Waktu pesan terakhir DARI nomor ini (untuk jendela layanan 24 jam WhatsApp). 0 kalau belum pernah."""

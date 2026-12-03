@@ -41,6 +41,8 @@ class Settings:
     db_path: str = "agent.db"
     timezone: str = "Asia/Jakarta"
     batas_penawaran: int = 5_000_000
+    finance: dict[str, str] = field(default_factory=dict)    # nomor -> nama bagian keuangan (mis. Ica)
+    receivers: dict[str, str] = field(default_factory=dict)  # nomor -> nama penerima barang (mis. Alvin)
     suppliers: dict[str, str] = field(default_factory=dict)  # nomor -> nama supplier baku (didaftarkan Arif)
     rfq_template: str = ""               # template WA untuk pesan pertama tanya harga ke supplier
     max_putaran_tawar: int = 2
@@ -48,8 +50,8 @@ class Settings:
 
     @property
     def allowed_numbers(self) -> set[str]:
-        """Nomor internal (pemilik + tim). Supplier tidak termasuk."""
-        return set(self.team) | {self.owner_number}
+        """Nomor internal (pemilik + tim + keuangan). Supplier tidak termasuk."""
+        return set(self.team) | set(self.finance) | set(self.receivers) | {self.owner_number}
 
     def supplier_number(self, nama: str) -> str:
         q = (nama or "").strip().lower()
@@ -118,6 +120,8 @@ def load_settings(env: dict | None = None) -> Settings:
         timezone=env.get("TZ_NAME", "Asia/Jakarta"),
         batas_penawaran=int(env.get("BATAS_PENAWARAN", "5000000")),
         suppliers=_parse_team(env.get("SUPPLIER_NUMBERS", "")),
+        finance=_parse_team(env.get("FINANCE_NUMBERS", "")),
+        receivers=_parse_team(env.get("RECEIVER_NUMBERS", "")),
         rfq_template=env.get("RFQ_TEMPLATE", ""),
         max_putaran_tawar=int(env.get("MAX_PUTARAN_TAWAR", "2")),
     )

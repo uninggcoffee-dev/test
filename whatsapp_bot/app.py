@@ -5,6 +5,7 @@ Jalankan: uvicorn whatsapp_bot.app:app --host 0.0.0.0 --port 8080
 from __future__ import annotations
 
 import json
+import re
 import logging
 import threading
 from collections import defaultdict
@@ -18,6 +19,7 @@ from .approval import Approvals, parse_decision
 from .config import load_settings, normalize_number
 from .sheets import Sheets
 from .store import Store
+from .payments import Payments, parse_pay_button, parse_receive_button
 from .supplier import SupplierAgent, SupplierCtx, SupplierDesk
 from .wa import WhatsApp, extract_messages, verify_signature
 
@@ -37,6 +39,7 @@ class Bot:
         self._env_suppliers = dict(getattr(self.s, "suppliers", {}) or {})
         self.desk = SupplierDesk(self.s, self.sheets, self.wa, self.store, self.notify_internal)
         self.approvals = Approvals(self.s, self.sheets, self.wa, self.store)
+        self.payments = Payments(self.s, self.sheets, self.wa, self.store, self.notify_internal)
         self.agent = agent or PurchasingAgent(self.s, self.sheets, self.approvals.notify, desk=self.desk)
         self.supplier_agent = supplier_agent or (SupplierAgent(self.s, self.desk) if agent is None else None)
         self.locks: dict[str, threading.Lock] = defaultdict(threading.Lock)
@@ -96,6 +99,33 @@ class Bot:
                 approve, draf_id = decision
                 self.wa.send_text(sender, self.approvals.decide(draf_id, approve, now))
                 return
+        is_receiver = sender in getattr(self.s, "receivers", {})
+        if is_owner or is_receiver:
+            text = msg.get("text", "")
+            rid = parse_receive_button(msg.get("button_id"))
+            m = re.match(r"^\s*terima\s+([A-Za-z0-9]+-\d{6}-\d+)\s*$", text, re.I)
+            if rid or m:
+                self.wa.send_text(sender, self.payments.tandai_diterima(sender, (rid or m.group(1)).upper(), now))
+                return
+            if is_receiver and (msg.get("media") or re.match(
+                    r"^\s*(terima|diterima|barang (sudah )?(datang|sampai|masuk|diterima))\b", text, re.I)):
+                reply = self.payments.minta_pilih_terima(sender)
+                if reply:
+                    self.wa.send_text(sender, reply)
+                return
+        is_finance = sender in getattr(self.s, "finance", {})
+        if is_owner or is_finance:
+            text = msg.get("text", "")
+            pay_id = parse_pay_button(msg.get("button_id"))
+            m = re.match(r"^\s*bayar\s+([A-Za-z0-9]+-\d{6}-\d+)\s*$", text, re.I)
+            if pay_id or (m and not msg.get("media")):
+                self.wa.send_text(sender, self.payments.tandai_lunas(sender, (pay_id or m.group(1)).upper(), now))
+                return
+            if msg.get("media") and (is_finance or re.match(r"^\s*bayar\b", text, re.I)):
+                reply = self.payments.bukti_dari_finance(sender, msg, now)
+                if reply:
+                    self.wa.send_text(sender, reply)
+                return
         if msg.get("type") not in SUPPORTED:
             self.wa.send_text(sender, "Maaf, saat ini aku hanya bisa membaca pesan teks dan foto. Tolong ketik pesannya ya.")
             return
@@ -114,6 +144,14 @@ class Bot:
         now = datetime.now(self.tz).replace(tzinfo=None)
         name = self.s.suppliers[sender]
         text = msg.get("text", "")
+        if msg.get("media"):  # nota (foto/PDF): jalur tanpa AI ke bagian keuangan
+            self.store.add(sender, "user", f"[nota {msg['media']['kind']}] {text}".strip())
+            if not self.payments._unpaid(name) and self.desk.open_for(sender):
+                reply = self.payments.gambar_penawaran(name, msg)
+            else:
+                reply = self.payments.nota_dari_supplier(sender, name, msg, now)
+            self.wa.send_supplier_text(sender, reply)
+            return
         if msg.get("type") not in ("text", "interactive", "button"):
             text = (text + " ").strip() + f"[supplier mengirim {msg.get('type')}, tidak bisa dibaca bot]"
             self.notify_internal(self.s.owner_number,

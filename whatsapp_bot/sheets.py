@@ -26,7 +26,7 @@ PERMINTAAN_HEADER = ["ID", "Tanggal", "Proyek", "Peminta", "Nomor peminta", "Bar
                      "Lokasi kirim", "Status", "Catatan"]
 DRAF_HEADER = ["ID", "Dibuat", "Proyek", "File PO", "File ID", "No PO", "Vendor", "Total", "Rincian",
                "Pembanding", "Peminta", "Nomor peminta", "Status", "Draf pesan supplier", "Notif terkirim",
-               "Diputuskan"]
+               "Diputuskan", "Nota", "Dibayar", "Diterima"]
 PENAWARAN_HEADER = ["ID", "Dibuat", "Proyek", "ID permintaan", "Supplier", "Nomor supplier", "Barang",
                     "Lokasi kirim", "Tanggal butuh", "Harga maks", "Status", "Penawaran", "Total", "Ongkir",
                     "Waktu kirim", "Cara bayar", "Putaran tawar", "Peminta", "Nomor peminta", "Diperbarui", "Catatan"]
@@ -405,7 +405,11 @@ class Sheets:
 
     def _draf_rows(self):
         ws = self._tab("Draf PO", DRAF_HEADER)
-        return ws, ws.get_all_values()
+        rows = ws.get_all_values()
+        if rows and len(rows[0]) < len(DRAF_HEADER):  # tab lama: tambah judul kolom baru
+            ws.update(f"A1:{col_letter(len(DRAF_HEADER) - 1)}1", [DRAF_HEADER])
+            rows[0] = list(DRAF_HEADER)
+        return ws, rows
 
     def ambil_draf(self, draf_id: str) -> dict | None:
         _, rows = self._draf_rows()
