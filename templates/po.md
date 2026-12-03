@@ -16,7 +16,7 @@
 | **Total** | **Rp** |
 
 **Alamat kirim:** [alamat lokasi proyek]
-**Tanggal dibutuhkan:** YYYY-MM-DD
+**Tanggal dibutuhkan:** YYYY-MM-DD, sampai lokasi sebelum jam 17.00 (kecuali permintaan khusus kirim malam/lembur)
 **Penerima di lokasi:** [nama & nomor HP]
 **Pembayaran:** [transfer setelah barang datang / tempo N hari / COD]
 

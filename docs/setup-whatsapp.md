@@ -141,6 +141,8 @@ Lihat `.env.example`. Yang paling sering diubah:
 | `RFQ_TEMPLATE` | Nama template WA untuk pesan pertama ke supplier (buat dengan `bash deploy/template.sh <WABA_ID>`). Butuh metode pembayaran di Meta |
 | `PROJECTS_JSON` | Daftar proyek: kode, nama, ID folder P.O, kata proyek di nama file PO |
 | `BATAS_PENAWARAN` | Di atas nilai ini, PO wajib punya pembanding harga (default Rp 5.000.000) |
+| `AUTO_APPROVE_MAX` / `AUTO_APPROVE_HOURS` / `AUTO_APPROVE_DAILY` | PO kecil lolos otomatis bila Arif tidak menjawab: default sampai Rp 2.000.000, setelah 4 jam, total maks Rp 5.000.000 per hari. `AUTO_APPROVE_MAX=0` mematikannya |
+| `REMIND_APPROVAL_HOURS` / `REMIND_NOTA_DAYS` | Pengingat PO belum dijawab (default 2 jam) dan nota belum dibayar (default 3 hari) |
 
 ## Batasan versi pertama
 
@@ -184,5 +186,51 @@ dan hanya bila supplier membalas dalam 23 jam terakhir (selain itu Arif mendapat
 4. Penerima barang (`RECEIVER_NUMBERS`, mis. Alvin) mengirim foto barang / "barang datang" lalu memilih PO, atau
    membalas `terima <ID PO>`. Urutan bayar dan terima boleh mana saja; status `Sudah Selesai` dipasang setelah
    keduanya terjadi. Kalau barang diterima duluan, keuangan dikabari bahwa PO siap dibayar.
+   Penerima memilih kondisi *Sesuai*, *Kurang*, atau *Rusak*. Kurang/Rusak tidak menyelesaikan PO: Arif dan keuangan
+   dikabari (keuangan diminta menahan pembayaran), dan Arif menutupnya dengan `terima <ID PO>` setelah beres.
+
+Nota dibaca Claude untuk mencocokkan total dengan PO dan rekening tujuan dengan nota sebelumnya dari supplier yang
+sama. Hasilnya hanya peringatan ("TOTAL BEDA", "REKENING BERUBAH") untuk keuangan dan Arif; nomor rekening lengkap
+tidak disimpan (hanya sidik jari dan 4 digit terakhir).
 
 Hanya nomor keuangan dan Arif yang bisa menandai PO sudah dibayar, dan hanya penerima barang dan Arif yang bisa menandai barang diterima. Bot tidak pernah membayar.
+
+## Pengingat dan PO kecil otomatis
+
+Tiap 15 menit, jam 07.00-20.00 WIB, bot (tanpa AI) memeriksa tab Draf PO:
+
+- PO menunggu persetujuan lebih dari 2 jam: Arif diingatkan (sekali sehari per PO).
+- PO sampai Rp 2.000.000 yang 4 jam tidak dijawab Arif disetujui otomatis, selama total yang lolos otomatis hari itu
+  tidak melebihi Rp 5.000.000. Arif selalu dikabari, dan keterangan di file PO menyebut "otomatis".
+- Barang belum dicatat diterima setelah jam 17.00 pada tanggal janji kirim (atau jam khusus kirim malam/lembur bila
+  diminta): Arif, peminta, dan penerima barang diingatkan. Pertanyaan harga ke supplier juga menyebut batas jam 17.00.
+- Nota belum dibayar 3 hari: keuangan diingatkan.
+
+Pengingat hanya sampai ke orang yang mengirim pesan ke bot dalam 24 jam terakhir (aturan WhatsApp).
+
+## Rekap pagi, cek harga, rekam jejak supplier, dan cegah bayar dobel
+
+- **Rekap pagi** (putaran pertama setelah jam 07.00): PO menunggu persetujuan, barang dijadwalkan datang hari itu,
+  barang telat, nota belum dibayar, dan belanja yang disetujui minggu ini per proyek. Hanya PO yang lewat bot.
+- **Cek harga**: saat PO diajukan, tiap barang dicocokkan ke tab `Barang` di master (semua kata nama barang ada di
+  uraian dan satuannya sama). Harga yang naik lebih dari 10% dari harga terakhir muncul sebagai peringatan di pesan
+  persetujuan. Setelah PO disetujui, harga terakhir/terendah/tertinggi, supplier, proyek, dan jumlah pembelian di
+  tab `Barang` diperbarui. Barang yang belum ada di master tidak ditambahkan otomatis.
+- **Rekam jejak supplier**: setiap barang datang dicatat di tab `Rekam Supplier` (batas kirim, waktu diterima,
+  tepat waktu, kondisi). Ringkasannya ikut tampil saat agent mencari supplier.
+- **Cegah bayar dobel**: nota yang sama persis dengan nota PO lain tidak dikaitkan ke PO baru, dan keuangan serta
+  Arif diberi peringatan. Bukti transfer yang sama persis dengan bukti PO lain ditolak. PO yang sudah dibayar tidak
+  bisa ditandai dibayar lagi. Pemeriksaan "sama persis" memakai sidik file, jadi foto ulang dari nota yang sama
+  tidak terdeteksi; peringatan total/rekening dari pembacaan nota tetap berlaku.
+
+## Laporan bulanan
+
+Tab `Laporan YYYY-MM` di spreadsheet master berisi belanja per proyek (total, sudah dibayar/selesai, belum dibayar),
+per supplier (nama baku dari tab Supplier), dan per barang (volume, total, harga terendah/tertinggi, supplier).
+Sumbernya semua file PO proyek bulan itu: Rekap Payment untuk total, tab per-PO bernomor (atau tab detail bulanan)
+untuk barang. PO berstatus batal/ditolak tidak dihitung, dan harga borongan (satu harga untuk beberapa barang)
+tidak dipakai sebagai harga satuan.
+
+- Diperbarui otomatis tiap pagi untuk bulan berjalan.
+- Tanggal 1, laporan bulan lalu dibuat final dan ringkasannya dikirim ke Arif.
+- Bisa diminta kapan saja lewat WA, mis. "laporan November 2026".

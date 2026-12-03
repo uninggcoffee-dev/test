@@ -26,11 +26,14 @@ PERMINTAAN_HEADER = ["ID", "Tanggal", "Proyek", "Peminta", "Nomor peminta", "Bar
                      "Lokasi kirim", "Status", "Catatan"]
 DRAF_HEADER = ["ID", "Dibuat", "Proyek", "File PO", "File ID", "No PO", "Vendor", "Total", "Rincian",
                "Pembanding", "Peminta", "Nomor peminta", "Status", "Draf pesan supplier", "Notif terkirim",
-               "Diputuskan", "Nota", "Dibayar", "Diterima"]
+               "Diputuskan", "Nota", "Dibayar", "Diterima", "Janji kirim", "Peringatan harga", "Harga master",
+               "Bukti"]
+REKAM_HEADER = ["Tanggal", "PO", "Supplier", "Batas kirim", "Diterima", "Tepat waktu", "Kondisi"]
 PENAWARAN_HEADER = ["ID", "Dibuat", "Proyek", "ID permintaan", "Supplier", "Nomor supplier", "Barang",
                     "Lokasi kirim", "Tanggal butuh", "Harga maks", "Status", "Penawaran", "Total", "Ongkir",
                     "Waktu kirim", "Cara bayar", "Putaran tawar", "Peminta", "Nomor peminta", "Diperbarui", "Catatan"]
 PENDING = "Menunggu Persetujuan"
+XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
 # ---------------------------------------------------------------- helper murni
@@ -285,7 +288,73 @@ class Sheets:
                                str(r.get("Barang / jasa utama", ""))), r) for r in rows]
         scored = [x for x in scored if x[0] > 0]
         scored.sort(key=lambda x: -x[0])
-        return [r for _, r in scored[:limit]]
+        rekam = self.rekam_supplier()
+        out = []
+        for _, r in scored[:limit]:
+            nama = str(r.get("Nama Supplier", "")).strip().lower()
+            out.append({**r, "Rekam jejak bot": rekam.get(nama, "belum ada data")})
+        return out
+
+    def barang_master(self) -> list[dict]:
+        return self._records("Barang")
+
+    def perbarui_harga_barang(self, cocok: list[dict], vendor: str, proyek: str, tanggal: str) -> int:
+        """Setelah PO disetujui: perbarui harga terakhir/terendah/tertinggi, supplier, jumlah pembelian di tab Barang."""
+        from .harga import angka_rp
+        ws = self.master.worksheet("Barang")
+        rows = ws.get_all_values()
+        if not rows:
+            return 0
+        hm = {h: i for i, h in enumerate(rows[0])}
+        need = ("Kode", "Harga terakhir", "Harga terendah", "Harga tertinggi", "Supplier terakhir", "Supplier lain",
+                "Jumlah pembelian", "Proyek", "Tanggal terakhir")
+        if any(h not in hm for h in need):
+            raise LookupError("judul kolom tab Barang berubah")
+        by_kode = {r[hm["Kode"]]: i for i, r in enumerate(rows[1:], start=2) if len(r) > hm["Kode"]}
+        data, n = [], 0
+        for c in cocok:
+            i = by_kode.get(str(c.get("kode")))
+            if not i:
+                continue
+            r = rows[i - 1] + [""] * len(rows[0])
+            harga = float(c["harga"])
+            lo, hi = angka_rp(r[hm["Harga terendah"]]), angka_rp(r[hm["Harga tertinggi"]])
+            lama = r[hm["Supplier terakhir"]].strip()
+            lain = [x.strip() for x in r[hm["Supplier lain"]].split(";") if x.strip()]
+            if lama and lama.lower() != vendor.lower() and lama not in lain:
+                lain.append(lama)
+            lain = [x for x in lain if x.lower() != vendor.lower()]
+            proyeks = [x.strip() for x in r[hm["Proyek"]].split(";") if x.strip()]
+            if proyek and proyek not in proyeks:
+                proyeks.append(proyek)
+            try:
+                jumlah = int(float(r[hm["Jumlah pembelian"]] or 0)) + 1
+            except ValueError:
+                jumlah = 1
+            baru = {"Harga terakhir": harga, "Harga terendah": min(harga, lo or harga),
+                    "Harga tertinggi": max(harga, hi or harga), "Supplier terakhir": vendor,
+                    "Supplier lain": "; ".join(lain), "Jumlah pembelian": jumlah, "Proyek": "; ".join(proyeks),
+                    "Tanggal terakhir": tanggal}
+            data += [{"range": f"{col_letter(hm[k])}{i}", "values": [[v]]} for k, v in baru.items()]
+            n += 1
+        if data:
+            ws.batch_update(data, value_input_option="USER_ENTERED")
+            self._cache.pop("Barang", None)
+        return n
+
+    # --- rekam jejak supplier (diisi bot saat barang diterima)
+    def catat_rekam(self, d: dict) -> None:
+        ws = self._tab("Rekam Supplier", REKAM_HEADER)
+        ws.append_row([d.get(h, "") for h in REKAM_HEADER], value_input_option="RAW")
+        self._cache.pop("Rekam Supplier", None)
+
+    def rekam_supplier(self) -> dict[str, str]:
+        """Ringkasan per supplier: berapa kali tepat waktu dan berapa kali barang kurang/rusak."""
+        try:
+            rows = self._records("Rekam Supplier")
+        except Exception:
+            return {}
+        return ringkas_rekam(rows)
 
     def nomor_supplier(self) -> dict[str, str]:
         """Nomor WA dari kolom 'Kontak WA' tab Supplier -> nama supplier baku. Satu sel boleh berisi beberapa nomor
@@ -319,6 +388,35 @@ class Sheets:
     def po_file(self, project: Project, when: date) -> dict | None:
         files = self.gc.list_spreadsheet_files(folder_id=project.folder_id)
         return pick_po_file(files, project, when)
+
+    def _list_po_files(self, folder_id: str) -> list[dict]:
+        """Google Sheet dan file Excel (.xlsx) di satu folder."""
+        q = (f'parents in "{folder_id}" and trashed = false and '
+             f'(mimeType = "application/vnd.google-apps.spreadsheet" or mimeType = "{XLSX_MIME}")')
+        params = {"q": q, "pageSize": 1000, "supportsAllDrives": True, "includeItemsFromAllDrives": True,
+                  "fields": "nextPageToken,files(id,name,mimeType,modifiedTime)"}
+        files = []
+        while True:
+            res = self.gc.http_client.request("get", "https://www.googleapis.com/drive/v3/files", params=params).json()
+            files += res.get("files", [])
+            if not res.get("nextPageToken"):
+                return files
+            params["pageToken"] = res["nextPageToken"]
+
+    def po_files_laporan(self, project: Project, when: date) -> list[tuple[dict, bool]]:
+        """File PO bulan itu (Google Sheet atau Excel) dari folder utama dan folder tambahan."""
+        out = []
+        for i, fid in enumerate((project.folder_id, *project.folder_lain)):
+            f = pick_po_file(self._list_po_files(fid), project, when)
+            if f:
+                out.append((f, i == 0))
+        return out
+
+    def baca_xlsx(self, file_id: str) -> dict[str, list[list[str]]]:
+        """Unduh file Excel dari Drive dan kembalikan isi tiap tab sebagai teks (hanya dibaca)."""
+        res = self.gc.http_client.request("get", f"https://www.googleapis.com/drive/v3/files/{file_id}",
+                                          params={"alt": "media", "supportsAllDrives": True})
+        return xlsx_values(res.content)
 
     def tulis_po(self, project: Project, when: datetime, vendor: str, items: list[dict], keterangan: str) -> dict:
         f = self.po_file(project, when.date())
@@ -455,6 +553,51 @@ class Sheets:
                 ws.batch_update(data, value_input_option="RAW")
                 return
         raise LookupError(pid)
+
+
+def _xlsx_cell(v) -> str:
+    if v is None:
+        return ""
+    if isinstance(v, datetime):
+        return v.strftime("%d-%m-%y")
+    if isinstance(v, float) and v.is_integer():
+        return str(int(v))
+    return str(v)
+
+
+def xlsx_values(data: bytes) -> dict[str, list[list[str]]]:
+    """Isi file .xlsx (nilai tersimpan, bukan rumus) per tab, dalam bentuk teks seperti Google Sheets."""
+    import io
+
+    import openpyxl
+    wb = openpyxl.load_workbook(io.BytesIO(data), data_only=True, read_only=True)
+    try:
+        out = {}
+        for ws in wb.worksheets:
+            rows = [[_xlsx_cell(c) for c in row] for row in ws.iter_rows(values_only=True)]
+            while rows and not any(rows[-1]):
+                rows.pop()
+            out[ws.title] = rows
+        return out
+    finally:
+        wb.close()
+
+
+def ringkas_rekam(rows: list[dict]) -> dict[str, str]:
+    agg: dict[str, list[int]] = {}
+    for r in rows:
+        nama = str(r.get("Supplier", "")).strip().lower()
+        if not nama:
+            continue
+        a = agg.setdefault(nama, [0, 0, 0, 0])  # kiriman, dinilai waktunya, tepat waktu, masalah
+        a[0] += 1
+        tepat = str(r.get("Tepat waktu", "")).strip().lower()
+        if tepat in ("ya", "tidak"):
+            a[1] += 1
+            a[2] += tepat == "ya"
+        a[3] += str(r.get("Kondisi", "")).strip().lower() not in ("", "sesuai")
+    return {k: (f"{a[0]} kiriman; tepat waktu {a[2]}/{a[1]}" if a[1] else f"{a[0]} kiriman") +
+               f"; kurang/rusak {a[3]}x" for k, a in agg.items()}
 
 
 def rincian_text(items: list[dict]) -> str:

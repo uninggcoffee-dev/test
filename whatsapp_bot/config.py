@@ -21,6 +21,7 @@ class Project:
     nama: str          # nama folder proyek, mis. "YTP 428 / Rumdis Purbalingga"
     folder_id: str     # ID folder "P.O YTP ..." di Google Drive
     nama_file: str     # kata di nama file PO, mis. "PURBALINGGA" untuk "PO DESEMBER PURBALINGGA 2026"
+    folder_lain: tuple[str, ...] = ()  # folder P.O tambahan (mis. paket lain) yang hanya DIBACA untuk laporan
 
 
 @dataclass
@@ -46,6 +47,11 @@ class Settings:
     suppliers: dict[str, str] = field(default_factory=dict)  # nomor -> nama supplier baku (didaftarkan Arif)
     rfq_template: str = ""               # template WA untuk pesan pertama tanya harga ke supplier
     max_putaran_tawar: int = 2
+    auto_approve_max: int = 2_000_000      # PO sampai nilai ini boleh lolos otomatis (keputusan Arif 2026-12-01)
+    auto_approve_hours: float = 4          # ... bila Arif tidak menjawab selama ini
+    auto_approve_daily: int = 5_000_000    # total PO otomatis per hari
+    remind_approval_hours: float = 2
+    remind_nota_days: int = 3
     extra: dict = field(default_factory=dict)
 
     @property
@@ -100,7 +106,8 @@ def load_settings(env: dict | None = None) -> Settings:
             raise RuntimeError(f"Environment variable {key} belum diisi")
         return val
 
-    projects = [Project(**p) for p in json.loads(need("PROJECTS_JSON"))]
+    projects = [Project(**{**p, "folder_lain": tuple(p.get("folder_lain") or ())})
+                for p in json.loads(need("PROJECTS_JSON"))]
     owner = normalize_number(need("OWNER_NUMBER"))
     return Settings(
         wa_token=need("WA_TOKEN"),
@@ -124,4 +131,9 @@ def load_settings(env: dict | None = None) -> Settings:
         receivers=_parse_team(env.get("RECEIVER_NUMBERS", "")),
         rfq_template=env.get("RFQ_TEMPLATE", ""),
         max_putaran_tawar=int(env.get("MAX_PUTARAN_TAWAR", "2")),
+        auto_approve_max=int(env.get("AUTO_APPROVE_MAX", "2000000")),
+        auto_approve_hours=float(env.get("AUTO_APPROVE_HOURS", "4")),
+        auto_approve_daily=int(env.get("AUTO_APPROVE_DAILY", "5000000")),
+        remind_approval_hours=float(env.get("REMIND_APPROVAL_HOURS", "2")),
+        remind_nota_days=int(env.get("REMIND_NOTA_DAYS", "3")),
     )

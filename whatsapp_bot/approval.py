@@ -4,11 +4,14 @@ Pesanan final ke supplier hanya dikirim dari sini, setelah Arif menekan Setuju."
 from __future__ import annotations
 
 import json
+import logging
 import re
 import urllib.parse
 from datetime import datetime
 
 from .sheets import PENDING
+
+log = logging.getLogger(__name__)
 
 DECISION_RE = re.compile(r"^\s*(setuju|ok pesan|tolak|batal)\s+([A-Za-z0-9]+-\d{6}-\d+)\s*$", re.I)
 
@@ -42,7 +45,8 @@ def approval_body(d: dict) -> str:
         lines.append(f"- ...dan {len(items) - 8} baris lain")
     return (f"*PERSETUJUAN PO {d['ID']}*\n"
             f"Proyek: {d['Proyek']}\nSupplier: {d['Vendor']}\n" + "\n".join(lines) +
-            f"\n*Total: {_rp(d['Total'])}*\nPembanding: {d.get('Pembanding') or '-'}\n"
+            f"\n*Total: {_rp(d['Total'])}*\n" + (f"{d['Peringatan harga']}\n" if d.get("Peringatan harga") else "") +
+            f"Pembanding: {d.get('Pembanding') or '-'}\n"
             f"Diminta: {d.get('Peminta') or '-'}\nFile: {d.get('File PO')} no {d.get('No PO')}")
 
 
@@ -98,7 +102,17 @@ class Approvals:
             if d.get("Notif terkirim") != "ya":
                 self.notify(d)
 
-    def decide(self, draf_id: str, approve: bool, now: datetime) -> str:
+    def _perbarui_master(self, d: dict, now: datetime) -> None:
+        """Harga yang disetujui jadi 'Harga terakhir' di Master Barang. Gagal di sini tidak membatalkan persetujuan."""
+        if not d.get("Harga master") or not hasattr(self.sheets, "perbarui_harga_barang"):
+            return
+        try:
+            self.sheets.perbarui_harga_barang(json.loads(d["Harga master"]), d["Vendor"], d.get("Proyek", ""),
+                                              now.strftime("%Y-%m-%d"))
+        except Exception:
+            log.warning("Gagal memperbarui Master Barang untuk %s", d.get("ID"), exc_info=True)
+
+    def decide(self, draf_id: str, approve: bool, now: datetime, oleh: str = "Arif") -> str:
         d = self.sheets.ambil_draf(draf_id)
         if not d:
             return f"PO {draf_id} tidak ditemukan."
@@ -107,8 +121,9 @@ class Approvals:
         stamp = now.strftime("%d-%m-%y %H:%M")
         no = int(float(d["No PO"]))
         if approve:
-            self.sheets.update_status_po(d["File ID"], no, "Sedang Proses", f"Disetujui Arif {stamp}")
-            self.sheets.ubah_draf(draf_id, Status="Disetujui", Diputuskan=stamp)
+            self.sheets.update_status_po(d["File ID"], no, "Sedang Proses", f"Disetujui {oleh} {stamp}")
+            self.sheets.ubah_draf(draf_id, Status="Disetujui", Diputuskan=f"{stamp} {oleh}")
+            self._perbarui_master(d, now)
             pesan = d.get("Draf pesan supplier") or ""
             if self._kirim_ke_supplier(d["Vendor"], pesan):
                 reply = (f"✅ PO {draf_id} disetujui, status di file PO jadi *Sedang Proses*, dan pesanan sudah "
@@ -120,7 +135,7 @@ class Approvals:
                          f"Silakan kirim pesan ini ke {d['Vendor']}:\n\n{pesan}")
                 reply += f"\n\nKetuk untuk membuka chat supplier dengan pesan siap kirim:\n{link}" if link else \
                     "\n\n(Kontak WA supplier belum ada di spreadsheet master, jadi salin pesannya manual.)"
-            peminta_msg = f"PO {draf_id} untuk {d['Vendor']} sudah disetujui Arif dan sedang dipesan."
+            peminta_msg = f"PO {draf_id} untuk {d['Vendor']} sudah disetujui{'' if oleh == 'Arif' else ' (' + oleh + ')'} dan sedang dipesan."
         else:
             self.sheets.update_status_po(d["File ID"], no, "Dibatalkan", f"Ditolak Arif {stamp}")
             self.sheets.ubah_draf(draf_id, Status="Ditolak", Diputuskan=stamp)

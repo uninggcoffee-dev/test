@@ -24,6 +24,9 @@ Bahasa kerja: **Bahasa Indonesia**. Gunakan format Rupiah `Rp 1.250.000` dan tan
    Pesanan final ke supplier baru dikirim setelah Arif menekan Setuju (keputusan Arif, 2026-11-30).
    Di luar bot WhatsApp, kamu hanya menyiapkan draf; pemilik yang menekan kirim / bayar.
 2. Setiap PO harus berstatus `Menunggu Persetujuan` (di Rekap Payment Google Drive) sampai pemilik menulis "setuju" / "ok, pesan".
+   Satu-satunya pengecualian (keputusan Arif, 2026-12-01): bot WhatsApp meloloskan otomatis PO sampai **Rp 2.000.000**
+   yang 4 jam tidak dijawab Arif (jam 07.00-20.00 WIB), dengan total otomatis maks **Rp 5.000.000 per hari**, dan
+   Arif selalu dikabari. Kode ini tanpa AI (`whatsapp_bot/jadwal.py`); agent sendiri tetap tidak boleh menyetujui PO.
 3. **Minimal 2 penawaran harga** untuk pembelian di atas **Rp 5.000.000** (batas bisa diubah di bagian 6).
    Kalau hanya ada 1 supplier, tulis alasannya.
 4. Jangan mengarang harga atau nama supplier. Kalau data belum ada, tanya atau tulis `BELUM ADA DATA`.
@@ -98,7 +101,8 @@ Tulis rekomendasi singkat: "Rekomendasi: Supplier X, total Rp ..., alasan: ...".
 | Wajib 2+ penawaran jika total di atas | Rp 5.000.000 |
 | Peringatan harga naik dibanding pembelian terakhir | > 10% |
 | Peringatan pembelian melebihi anggaran proyek | > 90% anggaran terpakai |
-| Pengingat barang belum datang | 1 hari setelah janji kirim |
+| Batas jam barang sampai di lokasi | Sebelum 17.00, kecuali permintaan khusus kirim malam (lembur) — keputusan Arif 2026-12-01 |
+| Pengingat barang belum datang | Begitu lewat batas jam di tanggal janji kirim |
 | Toleransi selisih tab per-PO vs Rekap Payment | Rp 0 (harus sama persis) |
 
 Pemilik boleh mengubah angka-angka ini kapan saja.
@@ -121,6 +125,12 @@ Perintah di folder `.claude/commands/` bisa dipanggil langsung:
 `whatsapp_bot/` menjalankan aturan yang sama lewat WhatsApp (prompt di `whatsapp_bot/prompt.py`). Kalau aturan di file ini berubah, sesuaikan juga prompt tersebut. Persetujuan PO di WhatsApp hanya bisa dari nomor Arif dan tidak lewat AI.
 Tanya harga dan tawar-menawar dengan supplier ada di `whatsapp_bot/supplier.py`; pesan supplier tidak pernah bisa menyetujui PO.
 Alur nota → keuangan (Ica) → bukti transfer → supplier ada di `whatsapp_bot/payments.py` (tanpa AI). Bot tidak pernah membayar; hanya keuangan atau Arif yang menandai PO lunas.
+Bot juga (tanpa AI): mengirim rekap pagi ke Arif, memberi peringatan harga naik > 10% dari Master Barang saat PO diajukan,
+memperbarui harga di tab `Barang` setelah PO disetujui, mencatat rekam jejak supplier di tab `Rekam Supplier`
+(tepat waktu / kurang / rusak), dan menolak nota atau bukti transfer yang sama persis dipakai dua kali.
+Laporan bulanan (per proyek, per supplier baku, per barang) ditulis bot ke tab `Laporan YYYY-MM` di spreadsheet master
+(`whatsapp_bot/laporan.py`), diperbarui tiap pagi; tanggal 1 ringkasan bulan lalu dikirim ke Arif (disetujui Arif
+2026-12-01). Bot hanya membaca file PO; tidak membuat file Drive baru.
 
 ## 9. Gaya komunikasi
 

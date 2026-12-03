@@ -20,6 +20,8 @@ from typing import Callable, TypedDict
 import anthropic
 from anthropic import beta_tool
 
+from .kirim import keterangan_kirim
+
 log = logging.getLogger(__name__)
 
 WINDOW_SECONDS = 23 * 3600  # jendela layanan WA 24 jam, diberi jarak aman
@@ -103,11 +105,12 @@ class SupplierDesk:
                 "Harga maks": harga_maks or "", "Status": "Ditanya", "Putaran tawar": 0,
                 "Peminta": peminta, "Nomor peminta": nomor_peminta, "Diperbarui": now.strftime("%Y-%m-%d %H:%M"),
             })
-            self.store.add(num, "assistant", rfq_text(nama_baku, proyek, barang, lokasi, tanggal_butuh))
+            self.store.add(num, "assistant", rfq_text(nama_baku, proyek, barang, lokasi, keterangan_kirim(tanggal_butuh)))
             hasil.append(f"{nama_baku}: pertanyaan harga terkirim ({cara}), ID {pid}.")
         return "\n".join(hasil) or "Tidak ada supplier yang dipilih."
 
     def _kirim_pertama(self, num, nama, proyek, barang, lokasi, tanggal) -> str:
+        tanggal = keterangan_kirim(tanggal)
         if time.time() - self.store.last_user_ts(num) < WINDOW_SECONDS:
             self.wa.send_supplier_text(num, rfq_text(nama, proyek, barang, lokasi, tanggal))
             return "pesan biasa"

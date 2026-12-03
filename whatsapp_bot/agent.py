@@ -12,6 +12,8 @@ import anthropic
 from anthropic import beta_tool
 
 from .config import Settings
+from .harga import cek_harga
+from .laporan import Laporan
 from .prompt import build_system
 from .sheets import PENDING, Sheets, rincian_text
 
@@ -92,7 +94,7 @@ class PurchasingAgent:
 
         @beta_tool
         def ajukan_po(proyek: str, vendor: str, items: list[Item], pembanding: str, pesan_supplier: str,
-                      id_permintaan: str = "", ongkir: float = 0) -> str:
+                      id_permintaan: str = "", ongkir: float = 0, janji_kirim: str = "") -> str:
             """Tulis PO ke file PO bulanan proyek (status Menunggu Persetujuan) dan kirim permintaan persetujuan ke Arif.
             Pakai hanya setelah supplier dan harga jelas. Tool ini TIDAK menghubungi supplier.
 
@@ -104,6 +106,7 @@ class PurchasingAgent:
                 pesan_supplier: Pesan pesanan WhatsApp yang sopan untuk supplier (barang, jumlah, harga sepakat, alamat kirim, tanggal, cara bayar). Pesan ini baru dikirim ke supplier SETELAH Arif menekan Setuju.
                 id_permintaan: ID permintaan terkait (opsional).
                 ongkir: Ongkos kirim dalam Rupiah (opsional).
+                janji_kirim: Tanggal supplier berjanji barang sampai (YYYY-MM-DD, artinya sebelum jam 17.00), kalau sudah disepakati. Tulis "YYYY-MM-DD HH:MM" hanya untuk kiriman malam yang khusus diminta (lembur). Dipakai untuk pengingat barang telat.
             """
             p = s.project(proyek)
             if not p:
@@ -119,6 +122,11 @@ class PurchasingAgent:
             if total > s.batas_penawaran and len((pembanding or "").strip()) < 10:
                 return (f"Total {_rp(total)} di atas {_rp(s.batas_penawaran)}: isi pembanding harga dari minimal "
                         "2 supplier, atau alasan kenapa hanya ada satu supplier.")
+            try:
+                naik, cocok = cek_harga(clean, sheets.barang_master())
+            except Exception:
+                log.warning("Cek harga master gagal", exc_info=True)
+                naik, cocok = [], []
             ket = f"Diajukan agent untuk {ctx.sender_name}" + (f" ({id_permintaan})" if id_permintaan else "")
             try:
                 res = sheets.tulis_po(p, ctx.now, vendor, clean, ket)
@@ -131,11 +139,13 @@ class PurchasingAgent:
                 "Total": res["total"], "Rincian": rincian_text(clean), "Pembanding": pembanding,
                 "Peminta": ctx.sender_name, "Nomor peminta": ctx.sender, "Status": PENDING,
                 "Draf pesan supplier": pesan_supplier, "Notif terkirim": "", "Diputuskan": "",
+                "Janji kirim": janji_kirim, "Peringatan harga": "\n".join(naik),
+                "Harga master": json.dumps(cocok, ensure_ascii=False) if cocok else "",
             }
             sheets.tambah_draf(draf)
             info = self.notify_owner(draf)
             return (f"PO no {res['no']} ditulis di {res['file']} ({res['detail']}) dengan status {PENDING}. "
-                    f"ID persetujuan {draf_id}. {info}")
+                    f"ID persetujuan {draf_id}. {info}" + ("\n" + "\n".join(naik) if naik else ""))
 
         @beta_tool
         def status_po(proyek: str = "") -> str:
@@ -163,7 +173,22 @@ class PurchasingAgent:
             when = datetime.strptime(bulan + "-01", "%Y-%m-%d").date() if bulan else ctx.now.date()
             return json.dumps(sheets.rekap_bulan(p, when), ensure_ascii=False)
 
-        tools = [cari_barang, cari_supplier, catat_permintaan, ajukan_po, status_po, rekap_po]
+        @beta_tool
+        def laporan_bulanan(bulan: str = "") -> str:
+            """Buat/perbarui laporan pembelian bulanan (per proyek, per supplier, per barang) di spreadsheet master,
+            dari semua file PO proyek. Kembalikan ringkasan dan link.
+
+            Args:
+                bulan: Bulan dalam format YYYY-MM (kosong = bulan ini).
+            """
+            try:
+                when = datetime.strptime(bulan + "-01", "%Y-%m-%d") if bulan else ctx.now
+            except ValueError:
+                return "Format bulan harus YYYY-MM, mis. 2026-11."
+            teks, _ = Laporan(s, sheets).buat(when.year, when.month, ctx.now)
+            return teks
+
+        tools = [cari_barang, cari_supplier, catat_permintaan, ajukan_po, status_po, rekap_po, laporan_bulanan]
         desk = self.desk
         if desk is None:
             return tools
@@ -179,7 +204,7 @@ class PurchasingAgent:
                 suppliers: Nama supplier baku (dari cari_supplier), sebaiknya 2-3 supplier.
                 barang: Daftar barang lengkap dengan spesifikasi, jumlah, dan satuan, satu barang per baris.
                 lokasi_kirim: Alamat atau lokasi pengiriman.
-                tanggal_butuh: Tanggal barang dibutuhkan (YYYY-MM-DD).
+                tanggal_butuh: Tanggal barang dibutuhkan (YYYY-MM-DD); barang harus sampai sebelum jam 17.00. Tulis "YYYY-MM-DD HH:MM" hanya kalau peminta khusus minta kirim malam (lembur).
                 id_permintaan: ID permintaan terkait (REQ-...), kalau ada.
                 batas_harga_total: Batas harga total (barang + ongkir) untuk menawar. Hanya dipakai kalau Arif sendiri yang menyebutkannya; 0 kalau tidak ada.
             """
