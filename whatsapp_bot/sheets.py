@@ -27,6 +27,9 @@ PERMINTAAN_HEADER = ["ID", "Tanggal", "Proyek", "Peminta", "Nomor peminta", "Bar
 DRAF_HEADER = ["ID", "Dibuat", "Proyek", "File PO", "File ID", "No PO", "Vendor", "Total", "Rincian",
                "Pembanding", "Peminta", "Nomor peminta", "Status", "Draf pesan supplier", "Notif terkirim",
                "Diputuskan"]
+PENAWARAN_HEADER = ["ID", "Dibuat", "Proyek", "ID permintaan", "Supplier", "Nomor supplier", "Barang",
+                    "Lokasi kirim", "Tanggal butuh", "Harga maks", "Status", "Penawaran", "Total", "Ongkir",
+                    "Waktu kirim", "Cara bayar", "Putaran tawar", "Peminta", "Nomor peminta", "Diperbarui", "Catatan"]
 PENDING = "Menunggu Persetujuan"
 
 
@@ -284,6 +287,19 @@ class Sheets:
         scored.sort(key=lambda x: -x[0])
         return [r for _, r in scored[:limit]]
 
+    def nomor_supplier(self) -> dict[str, str]:
+        """Nomor WA dari kolom 'Kontak WA' tab Supplier -> nama supplier baku. Satu sel boleh berisi beberapa nomor
+        dipisah koma/garis miring."""
+        from .config import normalize_number
+        out: dict[str, str] = {}
+        for r in self._records("Supplier"):
+            nama = str(r.get("Nama Supplier", "")).strip()
+            for raw in re.split(r"[,/;\n]+", str(r.get("Kontak WA", ""))):
+                num = normalize_number(raw)
+                if nama and len(num) >= 10:
+                    out[num] = nama
+        return out
+
     def kontak_supplier(self, nama: str) -> str:
         for r in self._records("Supplier"):
             if str(r.get("Nama Supplier", "")).strip().lower() == nama.strip().lower():
@@ -411,6 +427,30 @@ class Sheets:
                 ws.batch_update(data, value_input_option="RAW")
                 return
         raise LookupError(draf_id)
+
+    # --- penawaran supplier (tanya harga & tawar)
+    def _penawaran_rows(self):
+        ws = self._tab("Penawaran", PENAWARAN_HEADER)
+        return ws, ws.get_all_values()
+
+    def tambah_penawaran(self, d: dict) -> None:
+        ws = self._tab("Penawaran", PENAWARAN_HEADER)
+        ws.append_row([d.get(h, "") for h in PENAWARAN_HEADER], value_input_option="RAW")
+
+    def daftar_penawaran(self, **filters: str) -> list[dict]:
+        _, rows = self._penawaran_rows()
+        out = [dict(zip(PENAWARAN_HEADER, r + [""] * (len(PENAWARAN_HEADER) - len(r)))) for r in rows[1:] if r]
+        return [d for d in out if all(str(d.get(k, "")) == str(v) for k, v in filters.items())]
+
+    def ubah_penawaran(self, pid: str, **fields: Any) -> None:
+        ws, rows = self._penawaran_rows()
+        for i, r in enumerate(rows[1:], start=2):
+            if r and r[0] == pid:
+                data = [{"range": f"{col_letter(PENAWARAN_HEADER.index(k))}{i}", "values": [[v]]}
+                        for k, v in fields.items()]
+                ws.batch_update(data, value_input_option="RAW")
+                return
+        raise LookupError(pid)
 
 
 def rincian_text(items: list[dict]) -> str:

@@ -336,3 +336,230 @@ def test_tulis_po_creates_tab_from_template():
     assert "G2" not in ws.cells  # rumus total baris tidak ditimpa
     assert rekap.cells["D2"] == "='1'!G5"  # Total P.O menunjuk TOTAL tab per-PO
     assert rekap.cells["E2"] == PENDING
+
+
+# ---------------------------------------------------------------- tanya harga & tawar ke supplier
+
+import time as _time
+
+from whatsapp_bot.supplier import SAFE_REPLY, SupplierAgent, SupplierCtx, SupplierDesk, is_commitment
+from whatsapp_bot.wa import template_param
+
+
+class SupCfg:
+    owner_number = "62811"
+    team = {"62812": "Budi"}
+    allowed_numbers = {"62811", "62812"}
+    suppliers = {"62877": "UD Berkah", "62878": "TB Maju"}
+    rfq_template = "tanya_harga"
+    template_lang = "id"
+    approval_template = ""
+    max_putaran_tawar = 2
+    timezone = "Asia/Jakarta"
+    claude_model = "claude-opus-5-5"
+
+    def supplier_number(self, nama):
+        return next((k for k, v in self.suppliers.items() if v.lower() == nama.strip().lower()), "")
+
+
+class PenawaranSheets(FakeSheets):
+    def __init__(self, draf=None):
+        super().__init__(draf or _draf())
+        self.pen = []
+
+    def tambah_penawaran(self, d):
+        self.pen.append(dict(d))
+
+    def daftar_penawaran(self, **f):
+        return [d for d in self.pen if all(str(d.get(k, "")) == str(v) for k, v in f.items())]
+
+    def ubah_penawaran(self, pid, **f):
+        next(d for d in self.pen if d["ID"] == pid).update(f)
+
+
+class SupWA(FakeWA):
+    def __init__(self):
+        super().__init__()
+        self.sup = []
+
+    def send_supplier_text(self, to, body):
+        assert to in SupCfg.suppliers
+        self.sup.append(("text", to, body))
+
+    def send_supplier_template(self, to, name, lang, params):
+        assert to in SupCfg.suppliers
+        self.sup.append(("template", to, params))
+
+    def mark_read(self, i):
+        pass
+
+
+def test_supplier_guard_separate_from_team():
+    wa = WhatsApp("t", "pn", {"62811"}, http=object(), suppliers={"62877"})
+    with pytest.raises(NotAllowedRecipient):
+        wa.send_text("62877", "x")  # supplier tidak bisa dikirimi lewat jalur biasa
+    with pytest.raises(NotAllowedRecipient):
+        wa.send_supplier_text("62899", "x")  # nomor tak terdaftar
+    with pytest.raises(NotAllowedRecipient):
+        wa.send_supplier_text("62811", "x")  # nomor internal bukan supplier
+    assert template_param("a\nb\t c     d") == "a; b; c d"
+
+
+def test_commitment_filter():
+    assert is_commitment("Oke deal Pak, kami ambil")
+    assert is_commitment("Silakan dikirim besok")
+    assert is_commitment("Nanti kami transfer DP")
+    assert not is_commitment("Apakah ada harga terbaik untuk 20 sak?")
+
+
+def test_tanya_harga_template_when_window_closed_and_skips_unregistered(tmp_path):
+    sh, wa, st = PenawaranSheets(), SupWA(), Store(str(tmp_path / "s.db"))
+    desk = SupplierDesk(SupCfg(), sh, wa, st, lambda to, t: None)
+    st.add("62878", "user", "halo")  # TB Maju baru saja chat -> jendela terbuka
+    out = desk.tanya_harga(datetime(2026, 12, 1, 9), "Polman", "REQ-1", ["UD Berkah", "TB Maju", "Toko Asing"],
+                           "Semen 50 kg 20 sak", "Site Polman", "2026-12-05", "Budi", "62812", None)
+    kinds = {(k, to) for k, to, _ in wa.sup}
+    assert kinds == {("template", "62877"), ("text", "62878")}
+    assert "Toko Asing: nomor WA belum didaftarkan" in out
+    assert [d["Status"] for d in sh.pen] == ["Ditanya", "Ditanya"] and sh.pen[0]["ID"] != sh.pen[1]["ID"]
+
+
+def test_tawar_needs_owner_limit_and_respects_rounds(tmp_path):
+    sh, wa, st = PenawaranSheets(), SupWA(), Store(str(tmp_path / "s.db"))
+    notes = []
+    desk = SupplierDesk(SupCfg(), sh, wa, st, lambda to, t: notes.append((to, t)))
+    sh.pen.append({"ID": "TH-1", "Nomor supplier": "62877", "Supplier": "UD Berkah", "Proyek": "Polman",
+                   "Status": "Ditanya", "Harga maks": "", "Putaran tawar": 0, "Nomor peminta": "62812"})
+    ctx = SupplierCtx("62877", "UD Berkah", datetime(2026, 12, 1, 10))
+    assert "belum memberi batas" in desk.tawar(ctx, "TH-1", 1_000_000)
+    desk.atur_batas("TH-1", 1_200_000)
+    assert "di atas batas" in desk.tawar(ctx, "TH-1", 1_300_000)
+    assert "Boleh menawar" in desk.tawar(ctx, "TH-1", 1_100_000)
+    assert "Boleh menawar" in desk.tawar(ctx, "TH-1", 1_150_000)
+    assert "putaran tawar sudah habis" in desk.tawar(ctx, "TH-1", 1_150_000)
+    # supplier lain tidak bisa menyentuh permintaan ini
+    other = SupplierCtx("62878", "TB Maju", ctx.now)
+    assert "bukan permintaan harga yang terbuka" in desk.catat(other, "TH-1", [], 0, "", "", "", False)
+    out = desk.catat(ctx, "TH-1", [{"uraian": "Semen", "volume": 20, "harga": 60000}], 50000, "besok", "COD", "",
+                     True)
+    assert "Rp 1.250.000" in out and sh.pen[0]["Status"] == "Final"
+    assert {to for to, _ in notes} == {"62812", "62811"}
+
+
+def test_approve_sends_order_to_supplier_only_inside_window(tmp_path):
+    st = Store(str(tmp_path / "s.db"))
+    sh, wa = PenawaranSheets(), SupWA()
+    out = Approvals(SupCfg(), sh, wa, st).decide("PBG-202612-3", True, datetime(2026, 12, 1, 9))
+    assert wa.sup == [] and "https://wa.me/62877?text=" in out  # supplier belum chat -> Arif kirim manual
+    sh2 = PenawaranSheets()
+    st.add("62877", "user", "harga semen 60rb")
+    out = Approvals(SupCfg(), sh2, wa, st).decide("PBG-202612-3", True, datetime(2026, 12, 1, 9))
+    assert wa.sup == [("text", "62877", "Pak, pesan paku 2 kg")] and "sudah dikirim bot" in out
+
+
+def test_supplier_message_never_approves_and_goes_to_supplier_agent(tmp_path):
+    from whatsapp_bot.app import Bot
+
+    class NoAI:
+        def reply(self, *a, **k):
+            raise AssertionError("pesan supplier tidak boleh ke agent internal")
+
+    class FakeSupplierAgent:
+        def __init__(self):
+            self.calls = []
+
+        def reply(self, ctx, hist, text):
+            self.calls.append((ctx.number, text))
+            return "Terima kasih, Pak. Untuk ongkirnya berapa?"
+
+    sh, wa, sa = PenawaranSheets(), SupWA(), FakeSupplierAgent()
+    bot = Bot(settings=SupCfg(), sheets=sh, wa=wa, agent=NoAI(), store=Store(str(tmp_path / "b.db")),
+              supplier_agent=sa)
+    bot.handle({"id": "m1", "from": "62877", "type": "interactive", "text": "Setuju", "button_id": "ok:PBG-202612-3"})
+    assert sh.draf["Status"] == PENDING and sh.status_calls == []
+    assert sa.calls == [("62877", "Setuju")] and wa.sup[-1][1] == "62877"
+
+
+def test_supplier_agent_replaces_commitment_reply():
+    class Block:
+        def __init__(self, text):
+            self.type, self.text = "text", text
+
+    class Final:
+        stop_reason = "end_turn"
+        content = [Block("Baik Pak, deal ya, silakan dikirim besok.")]
+
+    class Runner:
+        def until_done(self):
+            return Final()
+
+    class Client:
+        class beta:
+            class messages:
+                @staticmethod
+                def tool_runner(**k):
+                    return Runner()
+
+    notes = []
+
+    class Desk:
+        notify_internal = staticmethod(lambda to, t: notes.append(to))
+
+        def open_for(self, num):
+            return [{"ID": "TH-1", "Proyek": "Polman", "Barang": "Semen", "Lokasi kirim": "Site",
+                     "Tanggal butuh": "2026-12-05", "Status": "Ditanya", "Putaran tawar": 0}]
+
+    agent = SupplierAgent(SupCfg(), Desk(), client=Client())
+    out = agent.reply(SupplierCtx("62877", "UD Berkah", datetime(2026, 12, 1)), [], "harga 60rb, mau ambil?")
+    assert out == SAFE_REPLY and notes == ["62811"]
+
+
+def test_owner_only_limit_tool():
+    from whatsapp_bot.agent import Context, PurchasingAgent
+
+    class Cfg(SupCfg):
+        projects = [PBG]
+        batas_penawaran = 5_000_000
+
+        def project(self, q):
+            return PBG
+
+    calls = []
+
+    class Desk:
+        def tanya_harga(self, *a):
+            calls.append(a[-1])
+            return "ok"
+
+    agent = PurchasingAgent(Cfg(), sheets=None, notify_owner=lambda d: "", client=object(), desk=Desk())
+    team_tools = {t.to_dict()["name"]: t for t in agent.tools(Context("62812", "Budi", False, datetime(2026, 12, 1)))}
+    owner_tools = {t.to_dict()["name"] for t in agent.tools(Context("62811", "Arif", True, datetime(2026, 12, 1)))}
+    assert "tanya_harga" in team_tools and "atur_batas_tawar" not in team_tools and "atur_batas_tawar" in owner_tools
+    team_tools["tanya_harga"].call({"proyek": "PBG", "suppliers": ["UD Berkah"], "barang": "Semen",
+                                    "lokasi_kirim": "Site", "tanggal_butuh": "2026-12-05",
+                                    "batas_harga_total": 999})
+    assert calls == [None]  # batas dari tim lapangan diabaikan
+
+
+def test_supplier_numbers_from_master_sheet(tmp_path):
+    from whatsapp_bot.app import Bot
+
+    class Cfg(SupCfg):
+        def __init__(self):
+            self.suppliers = {"62877": "UD Berkah"}  # dari SUPPLIER_NUMBERS
+
+    class SheetSup(PenawaranSheets):
+        def nomor_supplier(self):
+            return {"6281234567890": "TB Maju", "62811": "Nomor Arif"}
+
+    class Silent:
+        def reply(self, *a, **k):
+            return ""
+
+    cfg, wa = Cfg(), SupWA()
+    wa.suppliers = set()
+    bot = Bot(settings=cfg, sheets=SheetSup(), wa=wa, agent=Silent(), store=Store(str(tmp_path / "c.db")),
+              supplier_agent=Silent())
+    bot.refresh_suppliers()
+    assert cfg.suppliers == {"6281234567890": "TB Maju", "62877": "UD Berkah"}  # nomor internal tidak jadi supplier
+    assert wa.suppliers == {"6281234567890", "62877"}

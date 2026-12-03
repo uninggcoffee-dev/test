@@ -137,6 +137,8 @@ Lihat `.env.example`. Yang paling sering diubah:
 |---|---|
 | `OWNER_NUMBER` | Nomor WA Arif. Satu-satunya yang bisa menyetujui PO |
 | `TEAM_NUMBERS` | Nomor tim lapangan + nama, mis. `62813xxx:Budi (mandor Polman)`. Nomor di luar daftar diabaikan |
+| `SUPPLIER_NUMBERS` | Nomor supplier yang boleh dihubungi bot + nama baku, mis. `62877xxx:UD Contoh`. Bot hanya tanya harga dan menawar; pesanan dikirim setelah Arif setuju |
+| `RFQ_TEMPLATE` | Nama template WA untuk pesan pertama ke supplier (buat dengan `bash deploy/template.sh <WABA_ID>`). Butuh metode pembayaran di Meta |
 | `PROJECTS_JSON` | Daftar proyek: kode, nama, ID folder P.O, kata proyek di nama file PO |
 | `BATAS_PENAWARAN` | Di atas nilai ini, PO wajib punya pembanding harga (default Rp 5.000.000) |
 
@@ -155,3 +157,15 @@ Lihat `.env.example`. Yang paling sering diubah:
 pip install -r requirements.txt pytest
 pytest -q
 ```
+
+## Tanya harga dan tawar ke supplier
+
+1. Isi nomor WA supplier di kolom `Kontak WA` tab Supplier spreadsheet master (dibaca bot tiap 5 menit, tanpa deploy ulang). `SUPPLIER_NUMBERS` tetap bisa dipakai sebagai tambahan.
+2. Buat template `tanya_harga`: `bash deploy/template.sh <WABA_ID>`, tunggu status APPROVED.
+3. Pasang metode pembayaran di Meta Business (pesan pertama dari bisnis ke supplier berbayar per percakapan).
+4. Deploy ulang. Penawaran dicatat di tab `Penawaran` spreadsheet master.
+
+Aturan: bot boleh bertanya harga dan menawar (angka hanya dalam batas harga dari Arif, maksimal 2 putaran).
+Bot tidak boleh memesan, menyetujui harga, atau membicarakan pembayaran; balasan yang memuat kalimat seperti itu
+diganti balasan aman dan Arif diberi tahu. Pesanan final dikirim ke supplier hanya setelah Arif menekan Setuju,
+dan hanya bila supplier membalas dalam 23 jam terakhir (selain itu Arif mendapat link wa.me untuk kirim sendiri).

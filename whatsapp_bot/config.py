@@ -41,11 +41,22 @@ class Settings:
     db_path: str = "agent.db"
     timezone: str = "Asia/Jakarta"
     batas_penawaran: int = 5_000_000
+    suppliers: dict[str, str] = field(default_factory=dict)  # nomor -> nama supplier baku (didaftarkan Arif)
+    rfq_template: str = ""               # template WA untuk pesan pertama tanya harga ke supplier
+    max_putaran_tawar: int = 2
     extra: dict = field(default_factory=dict)
 
     @property
     def allowed_numbers(self) -> set[str]:
+        """Nomor internal (pemilik + tim). Supplier tidak termasuk."""
         return set(self.team) | {self.owner_number}
+
+    def supplier_number(self, nama: str) -> str:
+        q = (nama or "").strip().lower()
+        for num, n in self.suppliers.items():
+            if n.strip().lower() == q:
+                return num
+        return ""
 
     def project(self, kode_or_name: str) -> Project | None:
         q = (kode_or_name or "").strip().lower()
@@ -59,7 +70,7 @@ class Settings:
 
 
 def _parse_team(raw: str) -> dict[str, str]:
-    """Format: '62812xxx:Budi (mandor Polman),62813yyy:Sari'."""
+    """Format: '62812xxx:Budi (mandor Polman),62813yyy:Sari'. Dipakai juga untuk nomor supplier."""
     team: dict[str, str] = {}
     for part in filter(None, (s.strip() for s in (raw or "").split(","))):
         num, _, name = part.partition(":")
@@ -106,4 +117,7 @@ def load_settings(env: dict | None = None) -> Settings:
         db_path=env.get("DB_PATH", "agent.db"),
         timezone=env.get("TZ_NAME", "Asia/Jakarta"),
         batas_penawaran=int(env.get("BATAS_PENAWARAN", "5000000")),
+        suppliers=_parse_team(env.get("SUPPLIER_NUMBERS", "")),
+        rfq_template=env.get("RFQ_TEMPLATE", ""),
+        max_putaran_tawar=int(env.get("MAX_PUTARAN_TAWAR", "2")),
     )

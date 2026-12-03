@@ -18,6 +18,7 @@ from .approval import Approvals, parse_decision
 from .config import load_settings, normalize_number
 from .sheets import Sheets
 from .store import Store
+from .supplier import SupplierAgent, SupplierCtx, SupplierDesk
 from .wa import WhatsApp, extract_messages, verify_signature
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -27,25 +28,56 @@ SUPPORTED = {"text", "image", "interactive", "button"}
 
 
 class Bot:
-    def __init__(self, settings=None, sheets=None, wa=None, agent=None, store=None):
+    def __init__(self, settings=None, sheets=None, wa=None, agent=None, store=None, supplier_agent=None):
         self.s = settings or load_settings()
         self.wa = wa or WhatsApp(self.s.wa_token, self.s.wa_phone_number_id, self.s.allowed_numbers,
-                                 self.s.wa_api_version)
+                                 self.s.wa_api_version, suppliers=getattr(self.s, "suppliers", {}))
         self.sheets = sheets or Sheets(self.s)
         self.store = store or Store(self.s.db_path)
-        self.approvals = Approvals(self.s, self.sheets, self.wa)
-        self.agent = agent or PurchasingAgent(self.s, self.sheets, self.approvals.notify)
+        self._env_suppliers = dict(getattr(self.s, "suppliers", {}) or {})
+        self.desk = SupplierDesk(self.s, self.sheets, self.wa, self.store, self.notify_internal)
+        self.approvals = Approvals(self.s, self.sheets, self.wa, self.store)
+        self.agent = agent or PurchasingAgent(self.s, self.sheets, self.approvals.notify, desk=self.desk)
+        self.supplier_agent = supplier_agent or (SupplierAgent(self.s, self.desk) if agent is None else None)
         self.locks: dict[str, threading.Lock] = defaultdict(threading.Lock)
         self.tz = ZoneInfo(self.s.timezone)
 
+    def notify_internal(self, to: str, text: str) -> None:
+        """Kabari pemilik/tim. Gagal (mis. di luar jendela 24 jam) tidak menghentikan proses."""
+        try:
+            self.wa.send_text(to, text)
+        except Exception:
+            log.warning("Gagal mengabari %s", to, exc_info=True)
+
+    def refresh_suppliers(self) -> None:
+        """Gabungkan nomor supplier dari SUPPLIER_NUMBERS dan kolom Kontak WA di master (cache 5 menit)."""
+        if not hasattr(self.sheets, "nomor_supplier"):
+            return
+        try:
+            dari_sheet = self.sheets.nomor_supplier()
+        except Exception:
+            log.warning("Gagal membaca Kontak WA supplier", exc_info=True)
+            return
+        merged = {n: v for n, v in dari_sheet.items() if n not in self.s.allowed_numbers}
+        merged.update(self._env_suppliers)
+        self.s.suppliers.clear()
+        self.s.suppliers.update(merged)
+        if hasattr(self.wa, "suppliers"):
+            self.wa.suppliers = set(merged) - self.s.allowed_numbers
+
     def handle(self, msg: dict) -> None:
+        self.refresh_suppliers()
         sender = normalize_number(msg.get("from", ""))
-        if sender not in self.s.allowed_numbers:
+        suppliers = getattr(self.s, "suppliers", {})
+        if sender not in self.s.allowed_numbers and sender not in suppliers:
             log.warning("Pesan dari nomor tidak terdaftar %s diabaikan", sender)
             return
         with self.locks[sender]:
             try:
-                self._handle(sender, msg)
+                if sender in self.s.allowed_numbers:
+                    self._handle(sender, msg)
+                else:
+                    self._handle_supplier(sender, msg)
             except Exception:
                 log.exception("Gagal memproses pesan %s", msg.get("id"))
                 try:
@@ -75,6 +107,25 @@ class Bot:
         self.store.add(sender, "user", ("[foto] " if image else "") + text)
         self.store.add(sender, "assistant", answer)
         self.wa.send_text(sender, answer)
+
+    def _handle_supplier(self, sender: str, msg: dict) -> None:
+        """Pesan dari supplier terdaftar: tidak pernah lewat jalur persetujuan, hanya agent supplier yang terbatas."""
+        self.wa.mark_read(msg["id"])
+        now = datetime.now(self.tz).replace(tzinfo=None)
+        name = self.s.suppliers[sender]
+        text = msg.get("text", "")
+        if msg.get("type") not in ("text", "interactive", "button"):
+            text = (text + " ").strip() + f"[supplier mengirim {msg.get('type')}, tidak bisa dibaca bot]"
+            self.notify_internal(self.s.owner_number,
+                                 f"Supplier {name} mengirim {msg.get('type')} ke nomor bot. Mohon cek manual.")
+        history = self.store.history(sender)
+        self.store.add(sender, "user", text)
+        if self.supplier_agent is None:
+            return
+        answer = self.supplier_agent.reply(SupplierCtx(sender, name, now), history, text)
+        if answer:
+            self.wa.send_supplier_text(sender, answer)
+            self.store.add(sender, "assistant", answer)
 
 
 app = FastAPI(title="Agent Purchasing WhatsApp")

@@ -40,9 +40,10 @@ def _rp(n: float) -> str:
 
 class PurchasingAgent:
     def __init__(self, settings: Settings, sheets: Sheets, notify_owner: Callable[[dict], str],
-                 client: anthropic.Anthropic | None = None):
+                 client: anthropic.Anthropic | None = None, desk=None):
         self.s = settings
         self.sheets = sheets
+        self.desk = desk  # SupplierDesk: tanya harga & tawar ke supplier terdaftar
         self.notify_owner = notify_owner  # kirim tombol Setuju/Tolak ke Arif, kembalikan keterangan
         self.client = client or anthropic.Anthropic()
         self.system = build_system(settings.projects, settings.batas_penawaran)
@@ -100,7 +101,7 @@ class PurchasingAgent:
                 vendor: Nama supplier baku (dari cari_supplier).
                 items: Barang: uraian (nama + spesifikasi), satuan, volume (jumlah), harga (harga satuan Rupiah), keterangan (opsional).
                 pembanding: Ringkasan pembanding harga dari supplier lain, atau alasan bila hanya satu supplier.
-                pesan_supplier: Draf pesan WhatsApp sopan untuk supplier (barang, jumlah, harga, alamat kirim, tanggal, cara bayar). Arif yang akan mengirimnya.
+                pesan_supplier: Pesan pesanan WhatsApp yang sopan untuk supplier (barang, jumlah, harga sepakat, alamat kirim, tanggal, cara bayar). Pesan ini baru dikirim ke supplier SETELAH Arif menekan Setuju.
                 id_permintaan: ID permintaan terkait (opsional).
                 ongkir: Ongkos kirim dalam Rupiah (opsional).
             """
@@ -162,7 +163,62 @@ class PurchasingAgent:
             when = datetime.strptime(bulan + "-01", "%Y-%m-%d").date() if bulan else ctx.now.date()
             return json.dumps(sheets.rekap_bulan(p, when), ensure_ascii=False)
 
-        return [cari_barang, cari_supplier, catat_permintaan, ajukan_po, status_po, rekap_po]
+        tools = [cari_barang, cari_supplier, catat_permintaan, ajukan_po, status_po, rekap_po]
+        desk = self.desk
+        if desk is None:
+            return tools
+
+        @beta_tool
+        def tanya_harga(proyek: str, suppliers: list[str], barang: str, lokasi_kirim: str, tanggal_butuh: str,
+                        id_permintaan: str = "", batas_harga_total: float = 0) -> str:
+            """Kirim pertanyaan harga lewat WhatsApp ke supplier terdaftar. Ini hanya bertanya harga, BUKAN memesan.
+            Supplier yang nomornya belum didaftarkan Arif akan dilewati.
+
+            Args:
+                proyek: Kode atau nama proyek.
+                suppliers: Nama supplier baku (dari cari_supplier), sebaiknya 2-3 supplier.
+                barang: Daftar barang lengkap dengan spesifikasi, jumlah, dan satuan, satu barang per baris.
+                lokasi_kirim: Alamat atau lokasi pengiriman.
+                tanggal_butuh: Tanggal barang dibutuhkan (YYYY-MM-DD).
+                id_permintaan: ID permintaan terkait (REQ-...), kalau ada.
+                batas_harga_total: Batas harga total (barang + ongkir) untuk menawar. Hanya dipakai kalau Arif sendiri yang menyebutkannya; 0 kalau tidak ada.
+            """
+            p = s.project(proyek)
+            if not p:
+                return f"Proyek '{proyek}' tidak dikenal. Pilihan: " + ", ".join(x.kode for x in s.projects)
+            batas = batas_harga_total if (ctx.is_owner and batas_harga_total) else None
+            return desk.tanya_harga(ctx.now, p.nama, id_permintaan, suppliers, barang, lokasi_kirim, tanggal_butuh,
+                                    ctx.sender_name, ctx.sender, batas)
+
+        @beta_tool
+        def lihat_penawaran(id_permintaan: str = "", proyek: str = "") -> str:
+            """Lihat penawaran yang sudah masuk dari supplier (hasil tanya harga dan tawar) untuk dibandingkan.
+
+            Args:
+                id_permintaan: ID permintaan (REQ-...) untuk menyaring (opsional).
+                proyek: Kode/nama proyek untuk menyaring (opsional).
+            """
+            p = s.project(proyek) if proyek else None
+            rows = desk.ringkas(id_permintaan, p.nama if p else "")
+            if not ctx.is_owner:
+                for r in rows:
+                    r.pop("Harga maks", None)
+            return json.dumps(rows, ensure_ascii=False) if rows else "Belum ada penawaran."
+
+        tools += [tanya_harga, lihat_penawaran]
+        if ctx.is_owner:
+            @beta_tool
+            def atur_batas_tawar(id_penawaran: str, batas_harga_total: float) -> str:
+                """Atur batas harga total (barang + ongkir) yang boleh dipakai bot saat menawar satu supplier. Hanya untuk Arif.
+
+                Args:
+                    id_penawaran: ID permintaan harga (TH-...).
+                    batas_harga_total: Batas harga total dalam Rupiah.
+                """
+                return desk.atur_batas(id_penawaran, batas_harga_total)
+
+            tools.append(atur_batas_tawar)
+        return tools
 
     def reply(self, ctx: Context, history: list[dict], text: str, image: tuple[bytes, str] | None = None) -> str:
         peran = "Arif (pemilik, satu-satunya yang menyetujui PO)" if ctx.is_owner else "tim lapangan"
